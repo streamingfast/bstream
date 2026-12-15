@@ -65,6 +65,10 @@ enum ForkStep {
 // Block is the chain agnostic representation of a block. It contains the block
 // metadata like num, hash, parent num, etc as well as containing the payload.
 //
+// REQUIRED (set by the tracer): number, id, parent_id, parent_num, timestamp, lib_num, payload
+// (with a non-empty `type_url`, which is the authoritative type of the chain block).
+// OPTIONAL: partial_index, last_partial (default 0 / false), timings.
+//
 // **Required** Any changes to non-payload field on this object must be
 // reflected in `BlockMeta` as well!
 message Block {
@@ -91,6 +95,29 @@ message Block {
 
   // last_partial
   bool last_partial = 13;
+
+  // Field numbers 14 to 29 are free for ordinary additions.
+  //
+  // Field 30 is the TRAILER: it must stay the highest field number of this message, new
+  // ordinary fields must use a number below it. Readers record the byte range of this field
+  // while decoding so it can be dropped from the stored bytes without re-marshaling.
+
+  // Timing information about the block, see `BlockTimings`. OPTIONAL, readers skip latency
+  // measurements for a block without it. Only lives on the live path, never stored.
+  optional BlockTimings timings = 30;
+}
+
+// BlockTimings carries the timestamps used to measure the latency of a block across hops.
+// Every field is OPTIONAL, a missing one only disables the measurements that need it.
+message BlockTimings {
+  // Set by the tracer: block execution start (OnBlockStart).
+  google.protobuf.Timestamp started_at = 1;
+
+  // Set by the tracer: start of the render, before the marshal.
+  google.protobuf.Timestamp emitted_at = 2;
+
+  // Set by the reader ONLY, in memory when the full block is received. Never on the tracer wire.
+  google.protobuf.Timestamp received_at = 3;
 }
 
 // BlockMeta is strictly equivalent to Block, except that it doesn't contain the payload
@@ -109,6 +136,9 @@ message BlockMeta {
   google.protobuf.Timestamp timestamp = 4;
   uint64 lib_num = 5;
   uint64 parent_num = 10;
+
+  // Mirror of `Block.timings`, see there.
+  optional BlockTimings timings = 30;
 }
 
 message BlockRef {
@@ -133,4 +163,69 @@ message GenericBlockIndex {
 message KeyToBitmap {
   bytes key = 1;
   bytes bitmap = 2;
+}
+
+// ProtocolInit is the payload of the `FIRE INIT 4.0 <ProtoJSON>` line, written by the node
+// at the start of each stream it feeds.
+message ProtocolInit {
+  // What the reader MUST understand. Parsed strictly: an unknown field, enum name or oneof
+  // member is fatal. Adding a feature is a minor version bump (4.1).
+  Features features = 1;
+
+  // What the reader MAY ignore (logs). Parsed leniently: unknown fields are dropped, new
+  // info fields can be added at any time without a version bump.
+  Info info = 2;
+}
+
+message Features {
+  // Where the blocks that follow are written. Nothing set means inline.
+  oneof transport {
+    // Same stream as the INIT line (stdout, stdin, a FIFO / named pipe).
+    Inline inline = 1;
+    // Another inherited fd, only when the reader spawned the node.
+    Fd fd = 2;
+  }
+
+  // Default BASE64.
+  Encoding encoding = 3;
+  // Default NONE.
+  Compression compression = 4;
+  // Default CRC32C, only used by the BINARY encoding.
+  Checksum checksum = 5;
+}
+
+message Inline {}
+
+message Fd {
+  // REQUIRED within Fd: the inherited file descriptor number, for example 3.
+  int32 number = 1;
+}
+
+// Zero value is the default.
+enum Encoding {
+  BASE64 = 0;
+  BINARY = 1;
+}
+
+// Zero value is the default.
+enum Compression {
+  NONE = 0;
+  ZSTD = 1;
+  S2 = 2;
+}
+
+// Zero value is the default. NONE_CHECKSUM omits the crc field.
+enum Checksum {
+  CRC32C = 0;
+  NONE_CHECKSUM = 1;
+}
+
+message Info {
+  optional NodeInfo node = 1;
+}
+
+message NodeInfo {
+  // REQUIRED within NodeInfo when present.
+  string name = 1;
+  optional string version = 2;
 }
