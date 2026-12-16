@@ -22,7 +22,10 @@ function main() {
 
   generate "$ROOT" "proto"
   generate "$ROOT/internal" "proto"
-  generate "$ROOT/forkable" "proto"
+  # forkable's proto imports sf/bstream/v1/bstream.proto, so it is generated from the root
+  # workspace (see buf.work.yaml) with its own template, output relative to the forkable folder.
+  echo "Generating $ROOT/forkable/proto"
+  (cd "$ROOT" && buf generate forkable/proto --template forkable/buf.gen.yaml --output forkable)
 
   cd "$ROOT/pb" &> /dev/null
   echo "generate.sh - `date` - `whoami`" > ./last_generate.txt

@@ -3,6 +3,8 @@ package pbbstream
 import (
 	"fmt"
 	"time"
+
+	"go.uber.org/zap/zapcore"
 )
 
 func (b *Block) Time() time.Time {
@@ -63,4 +65,30 @@ func (e BasicBlockRef) String() string {
 	}
 
 	return fmt.Sprintf("#%d (%s)", e.num, e.id)
+}
+
+// MarshalLogObject implements zapcore.ObjectMarshaler, logging the declared transport, encoding,
+// compression and checksum as well as the node name and version when known.
+func (p *ProtocolInit) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	if p == nil {
+		return nil
+	}
+
+	features := p.GetFeatures()
+	switch t := features.GetTransport().(type) {
+	case *Features_Fd:
+		enc.AddString("transport", fmt.Sprintf("fd(%d)", t.Fd.GetNumber()))
+	default:
+		enc.AddString("transport", "inline")
+	}
+	enc.AddString("encoding", features.GetEncoding().String())
+	enc.AddString("compression", features.GetCompression().String())
+	enc.AddString("checksum", features.GetChecksum().String())
+
+	if node := p.GetInfo().GetNode(); node != nil {
+		enc.AddString("node_name", node.GetName())
+		enc.AddString("node_version", node.GetVersion())
+	}
+
+	return nil
 }
