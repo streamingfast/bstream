@@ -67,7 +67,7 @@ enum ForkStep {
 //
 // REQUIRED (set by the tracer): number, id, parent_id, parent_num, timestamp, lib_num, payload
 // (with a non-empty `type_url`, which is the authoritative type of the chain block).
-// OPTIONAL: partial_index, last_partial (default 0 / false), timings.
+// OPTIONAL: partial_index, last_partial (default 0 / false), trailer.
 //
 // **Required** Any changes to non-payload field on this object must be
 // reflected in `BlockMeta` as well!
@@ -102,9 +102,17 @@ message Block {
   // ordinary fields must use a number below it. Readers record the byte range of this field
   // while decoding so it can be dropped from the stored bytes without re-marshaling.
 
-  // Timing information about the block, see `BlockTimings`. OPTIONAL, readers skip latency
-  // measurements for a block without it. Only lives on the live path, never stored.
-  optional BlockTimings timings = 30;
+  // Trailer of the block, see `BlockTrailer`. OPTIONAL. Only lives on the live path, never
+  // stored.
+  optional BlockTrailer trailer = 30;
+}
+
+// BlockTrailer holds what travels with a block on the live path only and is removed before the
+// block is stored. Everything in it is OPTIONAL.
+message BlockTrailer {
+  // Timestamps used to measure the latency of the block across hops, readers skip latency
+  // measurements for a block without it.
+  optional BlockTimings timings = 1;
 }
 
 // BlockTimings carries the timestamps used to measure the latency of a block across hops.
@@ -137,8 +145,8 @@ message BlockMeta {
   uint64 lib_num = 5;
   uint64 parent_num = 10;
 
-  // Mirror of `Block.timings`, see there.
-  optional BlockTimings timings = 30;
+  // Mirror of `Block.trailer`, see there.
+  optional BlockTrailer trailer = 30;
 }
 
 message BlockRef {
@@ -227,5 +235,6 @@ message Info {
 message NodeInfo {
   // REQUIRED within NodeInfo when present.
   string name = 1;
-  optional string version = 2;
+  // REQUIRED within NodeInfo when present.
+  string version = 2;
 }

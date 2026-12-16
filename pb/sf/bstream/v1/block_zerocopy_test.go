@@ -1,4 +1,4 @@
-package bstream
+package pbbstream_test
 
 import (
 	"fmt"
@@ -17,7 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-func testTimings(r *rand.Rand, withReceived bool) *pbbstream.BlockTimings {
+func testTrailer(r *rand.Rand, withReceived bool) *pbbstream.BlockTrailer {
 	ts := func() *timestamppb.Timestamp {
 		return &timestamppb.Timestamp{Seconds: r.Int64N(2e9), Nanos: int32(r.IntN(1e9))}
 	}
@@ -25,10 +25,10 @@ func testTimings(r *rand.Rand, withReceived bool) *pbbstream.BlockTimings {
 	if withReceived {
 		t.ReceivedAt = ts()
 	}
-	return t
+	return &pbbstream.BlockTrailer{Timings: t}
 }
 
-func testBlock(r *rand.Rand, payloadSize int, withTimings bool) *pbbstream.Block {
+func testBlock(r *rand.Rand, payloadSize int, withTrailer bool) *pbbstream.Block {
 	payload := make([]byte, payloadSize)
 	for i := range payload {
 		payload[i] = byte(r.IntN(256))
@@ -51,8 +51,8 @@ func testBlock(r *rand.Rand, payloadSize int, withTimings bool) *pbbstream.Block
 	if r.IntN(2) == 0 {
 		b.PayloadBuffer = []byte("legacy")
 	}
-	if withTimings {
-		b.Timings = testTimings(r, r.IntN(2) == 0)
+	if withTrailer {
+		b.Trailer = testTrailer(r, r.IntN(2) == 0)
 	}
 	return b
 }
@@ -103,7 +103,7 @@ func unknownField(num protowire.Number) []byte {
 	return protowire.AppendString(protowire.AppendTag(nil, num, protowire.BytesType), "unknown")
 }
 
-func TestUnmarshalBlockZeroCopy_EqualsProtoUnmarshal(t *testing.T) {
+func TestBlock_UnmarshalZeroCopy_EqualsProtoUnmarshal(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 
 	for i := range 200 {
@@ -116,11 +116,11 @@ func TestUnmarshalBlockZeroCopy_EqualsProtoUnmarshal(t *testing.T) {
 			require.NoError(t, err)
 
 			got := &pbbstream.Block{}
-			trailer, err := UnmarshalBlockZeroCopy(data, got)
+			trailer, err := got.UnmarshalZeroCopy(data)
 			require.NoError(t, err)
 			requireSameAsProto(t, data, got)
 
-			if block.Timings == nil {
+			if block.Trailer == nil {
 				assert.True(t, trailer.IsZero())
 			} else {
 				assert.False(t, trailer.IsZero())
@@ -131,12 +131,12 @@ func TestUnmarshalBlockZeroCopy_EqualsProtoUnmarshal(t *testing.T) {
 	}
 }
 
-func TestUnmarshalBlockZeroCopy_TimingsPositionAndUnknownFields(t *testing.T) {
+func TestBlock_UnmarshalZeroCopy_TrailerPositionAndUnknownFields(t *testing.T) {
 	r := rand.New(rand.NewPCG(3, 4))
 	block := testBlock(r, 512, true)
 	pieces := fieldPieces(t, block)
 
-	timings := pieces[30]
+	trailerPiece := pieces[30]
 	var others [][]byte
 	for num, p := range pieces {
 		if num != 30 {
@@ -145,11 +145,11 @@ func TestUnmarshalBlockZeroCopy_TimingsPositionAndUnknownFields(t *testing.T) {
 	}
 	unknowns := [][]byte{unknownField(100), protowire.AppendVarint(protowire.AppendTag(nil, 200, protowire.VarintType), 7)}
 
-	build := func(timingsAt int) (data []byte, trailerStart int) {
+	build := func(trailerAt int) (data []byte, trailerStart int) {
 		segments := append(slicesClone(others), unknowns...)
-		segments = append(segments[:timingsAt], append([][]byte{timings}, segments[timingsAt:]...)...)
+		segments = append(segments[:trailerAt], append([][]byte{trailerPiece}, segments[trailerAt:]...)...)
 		for _, s := range segments {
-			if &s[0] == &timings[0] {
+			if &s[0] == &trailerPiece[0] {
 				trailerStart = len(data)
 			}
 			data = append(data, s...)
@@ -158,26 +158,26 @@ func TestUnmarshalBlockZeroCopy_TimingsPositionAndUnknownFields(t *testing.T) {
 	}
 
 	for _, at := range []int{0, 3, len(others) + len(unknowns)} {
-		t.Run(fmt.Sprintf("timings_at_%d", at), func(t *testing.T) {
+		t.Run(fmt.Sprintf("trailer_at_%d", at), func(t *testing.T) {
 			data, start := build(at)
 
 			got := &pbbstream.Block{}
-			trailer, err := UnmarshalBlockZeroCopy(data, got)
+			trailer, err := got.UnmarshalZeroCopy(data)
 			require.NoError(t, err)
 			requireSameAsProto(t, data, got)
 
-			assert.Equal(t, ByteRange{Start: start, End: start + len(timings)}, trailer)
-			assert.Equal(t, timings, trailer.Bytes(data))
+			assert.Equal(t, pbbstream.ByteRange{Start: start, End: start + len(trailerPiece)}, trailer)
+			assert.Equal(t, trailerPiece, trailer.Bytes(data))
 
-			// removing the trailer gives a valid block without timings
+			// removing the trailer gives a valid block without trailer
 			head, tail := trailer.Without(data)
 			stripped := append(slicesClone(head), tail...)
 			without := &pbbstream.Block{}
 			require.NoError(t, proto.Unmarshal(stripped, without))
 			stripUnknown(without.ProtoReflect())
-			assert.Nil(t, without.Timings)
+			assert.Nil(t, without.Trailer)
 			want := proto.Clone(block).(*pbbstream.Block)
-			want.Timings = nil
+			want.Trailer = nil
 			assert.True(t, proto.Equal(want, without))
 		})
 	}
@@ -185,15 +185,15 @@ func TestUnmarshalBlockZeroCopy_TimingsPositionAndUnknownFields(t *testing.T) {
 
 func slicesClone[T any](s []T) []T { return append([]T(nil), s...) }
 
-func TestUnmarshalBlockZeroCopy_RepeatedTimingsMergeLikeProto(t *testing.T) {
-	first := &pbbstream.Block{Timings: &pbbstream.BlockTimings{
+func TestBlock_UnmarshalZeroCopy_RepeatedTrailerMergeLikeProto(t *testing.T) {
+	first := &pbbstream.Block{Trailer: &pbbstream.BlockTrailer{Timings: &pbbstream.BlockTimings{
 		StartedAt: &timestamppb.Timestamp{Seconds: 1},
 		EmittedAt: &timestamppb.Timestamp{Seconds: 2},
-	}}
-	second := &pbbstream.Block{Timings: &pbbstream.BlockTimings{
+	}}}
+	second := &pbbstream.Block{Trailer: &pbbstream.BlockTrailer{Timings: &pbbstream.BlockTimings{
 		EmittedAt:  &timestamppb.Timestamp{Seconds: 20},
 		ReceivedAt: &timestamppb.Timestamp{Seconds: 30},
-	}}
+	}}}
 	a, err := proto.Marshal(first)
 	require.NoError(t, err)
 	b, err := proto.Marshal(second)
@@ -201,20 +201,20 @@ func TestUnmarshalBlockZeroCopy_RepeatedTimingsMergeLikeProto(t *testing.T) {
 	data := append(slicesClone(a), b...)
 
 	got := &pbbstream.Block{}
-	trailer, err := UnmarshalBlockZeroCopy(data, got)
+	trailer, err := got.UnmarshalZeroCopy(data)
 	require.NoError(t, err)
 	requireSameAsProto(t, data, got)
-	assert.Equal(t, ByteRange{Start: len(a), End: len(data)}, trailer, "range is the last occurrence")
+	assert.Equal(t, pbbstream.ByteRange{Start: len(a), End: len(data)}, trailer, "range is the last occurrence")
 }
 
-func TestUnmarshalBlockZeroCopy_PayloadAliasesInput(t *testing.T) {
+func TestBlock_UnmarshalZeroCopy_PayloadAliasesInput(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
 	block := testBlock(r, 4096, true)
 	data, err := proto.Marshal(block)
 	require.NoError(t, err)
 
 	got := &pbbstream.Block{}
-	_, err = UnmarshalBlockZeroCopy(data, got)
+	_, err = got.UnmarshalZeroCopy(data)
 	require.NoError(t, err)
 
 	start := uintptr(unsafe.Pointer(&data[0]))
@@ -228,29 +228,29 @@ func TestUnmarshalBlockZeroCopy_PayloadAliasesInput(t *testing.T) {
 	assert.Equal(t, data[int(p-start)], got.Payload.Value[0])
 }
 
-func TestUnmarshalBlockZeroCopy_Errors(t *testing.T) {
+func TestBlock_UnmarshalZeroCopy_Errors(t *testing.T) {
 	r := rand.New(rand.NewPCG(7, 8))
 	data, err := proto.Marshal(testBlock(r, 64, true))
 	require.NoError(t, err)
 
 	for _, cut := range []int{1, 5, len(data) / 2, len(data) - 1} {
-		_, err := UnmarshalBlockZeroCopy(data[:cut], &pbbstream.Block{})
+		_, err := (&pbbstream.Block{}).UnmarshalZeroCopy(data[:cut])
 		assert.Error(t, err, "truncated at %d", cut)
 	}
 
 	invalidID := protowire.AppendBytes(protowire.AppendTag(nil, 2, protowire.BytesType), []byte{0xff, 0xfe})
-	_, err = UnmarshalBlockZeroCopy(invalidID, &pbbstream.Block{})
+	_, err = (&pbbstream.Block{}).UnmarshalZeroCopy(invalidID)
 	assert.Error(t, err)
 }
 
-func TestUnmarshalBlockHeaderZeroCopy(t *testing.T) {
+func TestBlock_UnmarshalHeaderZeroCopy(t *testing.T) {
 	r := rand.New(rand.NewPCG(9, 10))
 	block := testBlock(r, 1024, true)
 	data, err := proto.Marshal(block)
 	require.NoError(t, err)
 
 	got := &pbbstream.Block{}
-	trailer, err := UnmarshalBlockHeaderZeroCopy(data, got)
+	trailer, err := got.UnmarshalHeaderZeroCopy(data)
 	require.NoError(t, err)
 
 	assert.Nil(t, got.Payload)
@@ -263,18 +263,20 @@ func TestUnmarshalBlockHeaderZeroCopy(t *testing.T) {
 	assert.True(t, proto.Equal(want, got))
 }
 
-// TestUnmarshalBlockZeroCopy_CoversAllFields walks the Block descriptor and fails when a field is
+// TestBlock_UnmarshalZeroCopy_CoversAllFields walks the Block descriptor and fails when a field is
 // not decoded: each field is encoded alone with a non-zero value and must survive the decoder.
-func TestUnmarshalBlockZeroCopy_CoversAllFields(t *testing.T) {
+func TestBlock_UnmarshalZeroCopy_CoversAllFields(t *testing.T) {
 	r := rand.New(rand.NewPCG(11, 12))
 	full := testBlock(r, 32, true)
-	full.Timings.ReceivedAt = &timestamppb.Timestamp{Seconds: 5, Nanos: 6}
+	full.Trailer.Timings.ReceivedAt = &timestamppb.Timestamp{Seconds: 5, Nanos: 6}
 	full.PartialIndex = 3
 	full.LastPartial = true
 	full.PayloadKind = pbbstream.Protocol_ETH
 	full.PayloadVersion = 2
 	full.HeadNum = 9
 	full.PayloadBuffer = []byte("legacy")
+
+	requireFullyPopulated(t, full.Trailer.ProtoReflect())
 
 	fields := full.ProtoReflect().Descriptor().Fields()
 	for i := range fields.Len() {
@@ -288,7 +290,7 @@ func TestUnmarshalBlockZeroCopy_CoversAllFields(t *testing.T) {
 			require.NoError(t, err)
 
 			got := &pbbstream.Block{}
-			_, err = UnmarshalBlockZeroCopy(data, got)
+			_, err = got.UnmarshalZeroCopy(data)
 			require.NoError(t, err)
 			assert.True(t, proto.Equal(single.Interface(), got), "field %s (%d) has no decode case", fd.Name(), fd.Number())
 		})
@@ -303,7 +305,22 @@ func TestUnmarshalBlockZeroCopy_CoversAllFields(t *testing.T) {
 		assert.Equal(t, bf.Name(), mf.Name())
 		assert.Equal(t, bf.Kind(), mf.Kind())
 	}
-	assert.NotNil(t, meta.ByNumber(30), "BlockMeta must mirror Block.timings")
+	assert.NotNil(t, meta.ByNumber(30), "BlockMeta must mirror Block.trailer")
+}
+
+// requireFullyPopulated makes sure the fixture sets every field, recursively, so the coverage walk
+// above also exercises the nested decoders.
+func requireFullyPopulated(t *testing.T, m protoreflect.Message) {
+	t.Helper()
+
+	fields := m.Descriptor().Fields()
+	for i := range fields.Len() {
+		fd := fields.Get(i)
+		require.True(t, m.Has(fd), "fixture does not populate %s.%s, extend it", m.Descriptor().Name(), fd.Name())
+		if fd.Message() != nil {
+			requireFullyPopulated(t, m.Get(fd).Message())
+		}
+	}
 }
 
 func TestBlockTrailerIsHighestField(t *testing.T) {
@@ -313,7 +330,7 @@ func TestBlockTrailerIsHighestField(t *testing.T) {
 	}
 }
 
-func FuzzUnmarshalBlockZeroCopy(f *testing.F) {
+func FuzzBlock_UnmarshalZeroCopy(f *testing.F) {
 	r := rand.New(rand.NewPCG(13, 14))
 	for i := range 6 {
 		data, err := proto.Marshal(testBlock(r, i*40, i%2 == 0))
@@ -325,7 +342,7 @@ func FuzzUnmarshalBlockZeroCopy(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		got := &pbbstream.Block{}
-		trailer, err := UnmarshalBlockZeroCopy(data, got)
+		trailer, err := got.UnmarshalZeroCopy(data)
 
 		want := &pbbstream.Block{}
 		if proto.Unmarshal(data, want) != nil {
@@ -342,7 +359,7 @@ func FuzzUnmarshalBlockZeroCopy(f *testing.F) {
 		}
 
 		header := &pbbstream.Block{}
-		_, err = UnmarshalBlockHeaderZeroCopy(data, header)
+		_, err = header.UnmarshalHeaderZeroCopy(data)
 		require.NoError(t, err)
 	})
 }
@@ -369,7 +386,7 @@ func BenchmarkUnmarshalBlock(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				blk := &pbbstream.Block{}
-				if _, err := UnmarshalBlockZeroCopy(data, blk); err != nil {
+				if _, err := blk.UnmarshalZeroCopy(data); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -379,7 +396,7 @@ func BenchmarkUnmarshalBlock(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				blk := &pbbstream.Block{}
-				if _, err := UnmarshalBlockHeaderZeroCopy(data, blk); err != nil {
+				if _, err := blk.UnmarshalHeaderZeroCopy(data); err != nil {
 					b.Fatal(err)
 				}
 			}

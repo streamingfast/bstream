@@ -46,7 +46,7 @@ func ValidateBlock(b *pbbstream.Block) error {
 
 // ValidateProtocolInit checks a decoded ProtocolInit: the `fd` transport requires a positive
 // number, encoding, compression and checksum must be known values and a node info, when present,
-// requires a name. It returns every violation joined in one error, nil when valid.
+// requires a name and a version. It returns every violation joined in one error, nil when valid.
 func ValidateProtocolInit(init *pbbstream.ProtocolInit) error {
 	if init == nil {
 		return errors.New("protocol init is nil")
@@ -77,8 +77,13 @@ func ValidateProtocolInit(init *pbbstream.ProtocolInit) error {
 		}
 	}
 
-	if node := init.GetInfo().GetNode(); node != nil && node.Name == "" {
-		fail("info.node: name is required")
+	if node := init.GetInfo().GetNode(); node != nil {
+		if node.Name == "" {
+			fail("info.node: name is required")
+		}
+		if node.Version == "" {
+			fail("info.node: version is required")
+		}
 	}
 
 	return errors.Join(errs...)

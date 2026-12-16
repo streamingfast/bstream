@@ -68,7 +68,7 @@ func TestValidateProtocolInit(t *testing.T) {
 	require.NoError(t, ValidateProtocolInit(&pbbstream.ProtocolInit{Features: fd(3)}))
 	require.NoError(t, ValidateProtocolInit(&pbbstream.ProtocolInit{
 		Features: &pbbstream.Features{Encoding: pbbstream.Encoding_BINARY, Compression: pbbstream.Compression_S2},
-		Info:     &pbbstream.Info{Node: &pbbstream.NodeInfo{Name: "geth"}},
+		Info:     &pbbstream.Info{Node: &pbbstream.NodeInfo{Name: "geth", Version: "1.0.0"}},
 	}))
 
 	tests := []struct {
@@ -82,6 +82,7 @@ func TestValidateProtocolInit(t *testing.T) {
 		{"unknown compression", &pbbstream.ProtocolInit{Features: &pbbstream.Features{Compression: 42}}, "features.compression: unknown value 42"},
 		{"unknown checksum", &pbbstream.ProtocolInit{Features: &pbbstream.Features{Checksum: 42}}, "features.checksum: unknown value 42"},
 		{"node without name", &pbbstream.ProtocolInit{Info: &pbbstream.Info{Node: &pbbstream.NodeInfo{}}}, "info.node: name is required"},
+		{"node without version", &pbbstream.ProtocolInit{Info: &pbbstream.Info{Node: &pbbstream.NodeInfo{Name: "geth"}}}, "info.node: version is required"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

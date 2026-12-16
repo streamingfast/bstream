@@ -1,21 +1,18 @@
-package bstream
+package pbbstream
 
 import (
 	"errors"
 	"fmt"
 	"unicode/utf8"
 
-	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// Field numbers of pbbstream.Block, kept in sync with the proto file. A test walks the
-// message descriptor and fails when a field has no decode case in [unmarshalBlock].
-const (
-	blockFieldTimings protowire.Number = 30 // the trailer, always the highest field number
-)
+// blockFieldTrailer is the field number of [Block.Trailer], always the highest of the message. A
+// test walks the Block descriptor and fails when a field has no decode case in [unmarshalBlock].
+const blockFieldTrailer protowire.Number = 30
 
 // ByteRange is a half open [Start, End) byte range inside a serialized message. The zero
 // value means "absent".
@@ -49,11 +46,12 @@ func (r ByteRange) Without(data []byte) (head, tail []byte) {
 	return data[:r.Start], data[r.End:]
 }
 
-// UnmarshalBlockZeroCopy decodes a serialized pbbstream.Block into b, replacing its content,
-// the same way proto.Unmarshal would but without copying the payload.
+// UnmarshalZeroCopy decodes a serialized Block into b, replacing its content, the same way
+// proto.Unmarshal would but without copying the payload.
 //
 // ZERO-COPY CONTRACT: b.Payload.Value (and the deprecated b.PayloadBuffer) ALIASES data. The
-// caller must not modify or reuse data for as long as b, or any slice taken from it, is in use.
+// caller must not modify or reuse data for as long as b, or any slice taken from it, is in use,
+// which means a buffer per block: never one recycled for the next block while b is alive.
 // Appending to the aliased slices is safe (their capacity is clipped) but they must be treated
 // as read only.
 //
@@ -61,25 +59,25 @@ func (r ByteRange) Without(data []byte) (head, tail []byte) {
 // wire type, are skipped without failing. Like proto.Unmarshal, a singular scalar seen several
 // times keeps its last value and a message field seen several times is merged.
 //
-// The returned ByteRange is the byte range, tag and length included, of the trailer (field 30,
-// timings) inside data, or the zero ByteRange when absent. Removing it from data gives a valid
-// serialized Block without timings, see [ByteRange.Without]. When the trailer is (invalidly)
+// The returned ByteRange is the byte range, tag and length included, of the trailer (field 30)
+// inside data, or the zero ByteRange when absent. Removing it from data gives a valid
+// serialized Block without trailer, see [ByteRange.Without]. When the trailer is (invalidly)
 // repeated, the range is the one of the last occurrence.
 //
 // On error, b is left partially filled and must not be used.
-func UnmarshalBlockZeroCopy(data []byte, b *pbbstream.Block) (trailer ByteRange, err error) {
+func (b *Block) UnmarshalZeroCopy(data []byte) (trailer ByteRange, err error) {
 	return unmarshalBlock(data, b, false)
 }
 
-// UnmarshalBlockHeaderZeroCopy is [UnmarshalBlockZeroCopy] without the payload: field 11 (and the
+// UnmarshalHeaderZeroCopy is [Block.UnmarshalZeroCopy] without the payload: field 11 (and the
 // deprecated payload_buffer) is skipped without any copy, so b.Payload stays nil. Use it when only
-// the block header (number, id, timestamp, timings, ...) is needed. The trailer range is returned
+// the block header (number, id, timestamp, trailer, ...) is needed. The trailer range is returned
 // the same way.
-func UnmarshalBlockHeaderZeroCopy(data []byte, b *pbbstream.Block) (trailer ByteRange, err error) {
+func (b *Block) UnmarshalHeaderZeroCopy(data []byte) (trailer ByteRange, err error) {
 	return unmarshalBlock(data, b, true)
 }
 
-func unmarshalBlock(data []byte, b *pbbstream.Block, skipPayload bool) (trailer ByteRange, err error) {
+func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer ByteRange, err error) {
 	b.Reset()
 
 	total := len(data)
@@ -106,7 +104,7 @@ func unmarshalBlock(data []byte, b *pbbstream.Block, skipPayload bool) (trailer 
 			case 5:
 				b.LibNum = v
 			case 6:
-				b.PayloadKind = pbbstream.Protocol(int32(v))
+				b.PayloadKind = Protocol(int32(v))
 			case 7:
 				b.PayloadVersion = int32(v)
 			case 9:
@@ -158,12 +156,12 @@ func unmarshalBlock(data []byte, b *pbbstream.Block, skipPayload bool) (trailer 
 				if err := unmarshalAny(v, b.Payload); err != nil {
 					return ByteRange{}, fmt.Errorf("payload: %w", err)
 				}
-			case blockFieldTimings:
-				if b.Timings == nil {
-					b.Timings = &pbbstream.BlockTimings{}
+			case blockFieldTrailer:
+				if b.Trailer == nil {
+					b.Trailer = &BlockTrailer{}
 				}
-				if err := unmarshalTimings(v, b.Timings); err != nil {
-					return ByteRange{}, fmt.Errorf("timings: %w", err)
+				if err := unmarshalTrailer(v, b.Trailer); err != nil {
+					return ByteRange{}, fmt.Errorf("trailer: %w", err)
 				}
 				trailer = ByteRange{Start: fieldStart, End: total - len(data)}
 			}
@@ -215,7 +213,40 @@ func unmarshalAny(data []byte, a *anypb.Any) error {
 	return nil
 }
 
-func unmarshalTimings(data []byte, t *pbbstream.BlockTimings) error {
+func unmarshalTrailer(data []byte, t *BlockTrailer) error {
+	for len(data) > 0 {
+		num, typ, n := protowire.ConsumeTag(data)
+		if n < 0 {
+			return protowire.ParseError(n)
+		}
+		data = data[n:]
+
+		if typ == protowire.BytesType && num == 1 {
+			v, n := protowire.ConsumeBytes(data)
+			if n < 0 {
+				return protowire.ParseError(n)
+			}
+			data = data[n:]
+
+			if t.Timings == nil {
+				t.Timings = &BlockTimings{}
+			}
+			if err := unmarshalTimings(v, t.Timings); err != nil {
+				return fmt.Errorf("timings: %w", err)
+			}
+			continue
+		}
+
+		n = protowire.ConsumeFieldValue(num, typ, data)
+		if n < 0 {
+			return protowire.ParseError(n)
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
+func unmarshalTimings(data []byte, t *BlockTimings) error {
 	for len(data) > 0 {
 		num, typ, n := protowire.ConsumeTag(data)
 		if n < 0 {
