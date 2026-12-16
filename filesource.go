@@ -61,6 +61,7 @@ type FileSource struct {
 	fileStream                chan *incomingBlocksFile
 	highestFileProcessedBlock BlockRef
 	blockIndexProvider        BlockIndexProvider
+	blockIndexDisabled        atomic.Bool // set by the reader once the index stops being usable, read by the stream readers
 	errorOutOnMissingFile     bool
 
 	// liveBlockFloorGetter, when set, returns the lowest block number currently held
@@ -345,10 +346,12 @@ func (s *FileSource) checkExists(baseBlockNum uint64) (exists bool, baseFilename
 
 func (s *FileSource) run() (err error) {
 
-	go s.launchReader()
-
 	// if there is a blockIndexProvider, some blocks may be skipped, so we don't check continuity here.
+	// Read before launching the reader, which drops the provider when the index stops
+	// being usable.
 	validateBlockOrder := s.blockIndexProvider == nil
+
+	go s.launchReader()
 
 	var lastBlockID string
 	for {
@@ -525,7 +528,7 @@ func (s *FileSource) streamReader(blockReader *DBinBlockReader, prevLastBlockRea
 	}()
 
 	// if there is a blockIndexProvider, we check continuity directly here
-	validateBlockOrder := s.blockIndexProvider != nil
+	validateBlockOrder := s.blockIndexProvider != nil && !s.blockIndexDisabled.Load()
 
 	var lastBlockID string
 	for {
@@ -667,10 +670,10 @@ func (s *FileSource) launchReader() {
 		}
 
 		var filteredBlocks []uint64
-		if s.blockIndexProvider != nil {
+		if s.blockIndexProvider != nil && !s.blockIndexDisabled.Load() {
 			nextBase, matching, noMoreIndex := s.lookupBlockIndex(baseBlockNum)
 			if noMoreIndex {
-				s.blockIndexProvider = nil
+				s.blockIndexDisabled.Store(true)
 
 				exists, _, _ := s.checkExists(nextBase)
 				if !exists && nextBase > baseBlockNum {

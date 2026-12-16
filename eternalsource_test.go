@@ -16,6 +16,7 @@ package bstream
 
 import (
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
@@ -24,12 +25,12 @@ import (
 )
 
 func TestEternalSource(t *testing.T) {
-	doneCount := 0
+	var doneCount atomic.Int32
 	done := HandlerFunc(func(blk *pbbstream.Block, obj any) error {
 		if blk.Id == "00000003a" {
 			return fmt.Errorf("failing block")
 		}
-		doneCount++
+		doneCount.Add(1)
 		return nil
 	})
 
@@ -47,24 +48,24 @@ func TestEternalSource(t *testing.T) {
 	assert.NoError(t, src.Push(TestBlock("00000001a", "00000000a"), nil))
 	assert.NoError(t, src.Push(TestBlock("00000002a", "00000001a"), nil))
 	assert.Error(t, src.Push(TestBlock("00000003a", "00000002a"), nil))
-	assert.Equal(t, 2, doneCount)
+	assert.Equal(t, int32(2), doneCount.Load())
 	src.Shutdown(nil)
 
 	src = <-srcFactory.Created
 	assert.Equal(t, "00000002a", src.StartBlockID)
 	assert.NoError(t, src.Push(TestBlock("00000003b", "00000002a"), nil))
-	assert.Equal(t, 3, doneCount)
+	assert.Equal(t, int32(3), doneCount.Load())
 
 	s.Shutdown(nil)
 }
 
 func TestDelegatingEternalSource(t *testing.T) {
-	doneCount := 0
+	var doneCount atomic.Int32
 	done := HandlerFunc(func(blk *pbbstream.Block, obj any) error {
 		if blk.Id == "00000003a" {
 			return fmt.Errorf("failing block")
 		}
-		doneCount++
+		doneCount.Add(1)
 		return nil
 	})
 
@@ -82,14 +83,14 @@ func TestDelegatingEternalSource(t *testing.T) {
 	assert.NoError(t, src.Push(TestBlock("00000001a", "00000000a"), nil))
 	assert.NoError(t, src.Push(TestBlock("00000002a", "00000001a"), nil))
 	assert.Error(t, src.Push(TestBlock("00000003a", "00000002a"), nil))
-	assert.Equal(t, 2, doneCount)
+	assert.Equal(t, int32(2), doneCount.Load())
 	src.Shutdown(nil)
 
 	src = <-srcFactory.Created
 	assert.Equal(t, "00000001a", src.StartBlockID)
 	assert.NoError(t, src.Push(TestBlock("00000002a", "00000001a"), nil))
 	assert.NoError(t, src.Push(TestBlock("00000003b", "00000002a"), nil))
-	assert.Equal(t, 4, doneCount)
+	assert.Equal(t, int32(4), doneCount.Load())
 
 	s.Shutdown(nil)
 }

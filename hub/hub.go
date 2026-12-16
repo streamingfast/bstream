@@ -64,6 +64,8 @@ type ForkableHub struct {
 	mergedBlocks          *mergedBlocksTracker // nil unless WithMergedBlocksStore is used
 	mergedBlocksLagMetric forkable.Uint64Metric
 
+	name string // `hub` label of the metrics, see WithName
+
 	lastProgressLog time.Time
 
 	// while not ready, since when live blocks do not link to the blocks loaded from
@@ -173,6 +175,7 @@ func WithOneBlockDownloadConcurrency(count int) Option {
 	}
 }
 
+// LowestBlockNum is the lowest block number the hub holds in memory, 0 while not ready.
 func (h *ForkableHub) LowestBlockNum() uint64 {
 	if h != nil && h.IsReady() {
 		return h.forkable.LowestBlockNum()
@@ -274,6 +277,7 @@ func (h *ForkableHub) sourceFromBlockNum(num uint64, handler bstream.Handler, wi
 	if h == nil {
 		return nil
 	}
+	defer func() { out = h.countSourceRequest("block_num", out) }()
 
 	err := h.forkable.CallWithBlocksFromNum(num, func(blocks []*bstream.PreprocessedBlock) { // Running callback func while forkable is locked
 		out = h.subscribe(handler, blocks, withPartials)
@@ -289,6 +293,7 @@ func (h *ForkableHub) SourceFromBlockNumWithForks(num uint64, handler bstream.Ha
 	if h == nil {
 		return nil
 	}
+	defer func() { out = h.countSourceRequest("block_num_with_forks", out) }()
 
 	err := h.forkable.CallWithBlocksFromNum(num, func(blocks []*bstream.PreprocessedBlock) { // Running callback func while forkable is locked
 		out = h.subscribe(handler, blocks, withPartials)
@@ -308,6 +313,7 @@ func (h *ForkableHub) sourceFromCursor(cursor *bstream.Cursor, handler bstream.H
 	if h == nil {
 		return nil
 	}
+	defer func() { out = h.countSourceRequest("cursor", out) }()
 
 	err := h.forkable.CallWithBlocksFromCursor(cursor, func(blocks []*bstream.PreprocessedBlock) { // Running callback func while forkable is locked
 		out = h.subscribe(handler, blocks, withPartials)
@@ -333,6 +339,8 @@ func (h *ForkableHub) sourceThroughCursor(startBlock uint64, cursor *bstream.Cur
 		return h.sourceFromBlockNum(startBlock, handler, withPartials)
 	}
 
+	defer func() { out = h.countSourceRequest("through_cursor", out) }()
+
 	err := h.forkable.CallWithBlocksThroughCursor(startBlock, cursor, func(blocks []*bstream.PreprocessedBlock) { // Running callback func while forkable is locked
 		out = h.subscribe(handler, blocks, withPartials)
 	})
@@ -353,6 +361,16 @@ func (h *ForkableHub) WithoutPartials() bstream.ForkableSourceFactory {
 
 type withoutPartials struct {
 	hub *ForkableHub
+}
+
+// The hub's view of the live range is the same whether or not partials are left out: the
+// JoiningSource reads the lowest block from the factory (LowSourceLimitGetter) and resolves
+// cursors against it (LiveBlockKnower).
+
+func (w withoutPartials) LowestBlockNum() uint64 { return w.hub.LowestBlockNum() }
+func (w withoutPartials) HeadNum() uint64        { return w.hub.HeadNum() }
+func (w withoutPartials) GetBlockByHash(id string) *pbbstream.Block {
+	return w.hub.GetBlockByHash(id)
 }
 
 func (w withoutPartials) SourceFromBlockNum(num uint64, handler bstream.Handler) bstream.Source {
@@ -388,8 +406,18 @@ var errMostRecentBlockNotLinkable = errors.New("most recent one block is not lin
 // merged: a Walk can come back with gaps, or a file present at Walk time can be gone by
 // the time it is opened for decoding. Both look like a torn snapshot rather than a real
 // gap in the chain, so bootstrap retries a few times before giving up.
-func (h *ForkableHub) bootstrap() error {
+func (h *ForkableHub) bootstrap() (err error) {
 	ctx := context.Background()
+
+	start := time.Now()
+	defer func() {
+		result := "success"
+		if err != nil {
+			result = "failure"
+		}
+		metricBootstraps.Inc(h.hubMetricsName(), result)
+		metricBootstrapDuration.ObserveDuration(time.Since(start), h.hubMetricsName())
+	}()
 
 	var lastErr error
 	for attempt := range bootstrapMaxAttempts {
@@ -508,6 +536,8 @@ func (h *ForkableHub) lowestBlockNumToLoad(ctx context.Context, libNum uint64) u
 }
 
 func (h *ForkableHub) Run() {
+	go h.trackMetrics()
+
 	liveSource := h.liveSourceFactory(h)
 	liveSource.OnTerminating(h.reconnect)
 
@@ -573,6 +603,9 @@ func (h *ForkableHub) ProcessBlock(blk *pbbstream.Block, obj any) error {
 		// final partial reports just as well. A real block and a final flash block count.
 		if !h.IsReady() {
 			h.logNotLinking(blk)
+		}
+		if !isNonFinalPartial(blk) {
+			metricUnlinkableBlocks.Inc(h.hubMetricsName())
 		}
 		if h.maxConsecutiveUnlinkableBlocks != 0 && !isNonFinalPartial(blk) {
 			h.consecutiveUnlinkableBlocks++
@@ -655,6 +688,7 @@ func (h *ForkableHub) linkLiveUsingOneBlocks(ctx context.Context, blk *pbbstream
 	}
 
 	h.logger.Info("linking live block using one blocks", zap.Uint64("processed_block", blk.Number), zap.Uint64("last_know_lib", lastKnownLib))
+	metricLinkLookups.Inc(h.hubMetricsName())
 
 	// Only blocks up to the live block can link it. Files above it (a reader that got
 	// ahead before a restart, blocks stranded above a gap) are left for later, otherwise
@@ -675,6 +709,7 @@ func (h *ForkableHub) linkLiveUsingOneBlocks(ctx context.Context, blk *pbbstream
 	}
 
 	return decodeOneBlocksInOrder(ctx, h.oneBlocksStore, filenames, h.oneBlockDownloadConcurrency, func(blockFromFile *pbbstream.Block) error {
+		metricLinkLookupBlocks.Inc(h.hubMetricsName())
 		// Only a hub that was already ready can have reconnected: before that point,
 		// a still-unlinkable block is just bootstrapping from live blocks, handled
 		// below by the ordinary unlinkable-block bookkeeping instead of being fatal.
@@ -850,6 +885,7 @@ func (h *ForkableHub) broadcastBlock(blk *pbbstream.Block, obj any) error {
 		err := sub.push(preprocBlock)
 		if err != nil {
 			h.unsubscribe(sub)
+			metricSubscriptionsClosed.Inc(h.hubMetricsName(), subscriptionCloseReason(err))
 			sub.Shutdown(err)
 		}
 
@@ -858,6 +894,7 @@ func (h *ForkableHub) broadcastBlock(blk *pbbstream.Block, obj any) error {
 }
 
 func (h *ForkableHub) reconnect(err error) {
+	metricReconnects.Inc(h.hubMetricsName())
 	if errors.Is(err, errRestartRequired) {
 		h.Shutdown(err)
 		return

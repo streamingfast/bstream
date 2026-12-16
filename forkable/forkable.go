@@ -1203,6 +1203,44 @@ func (p *Forkable) AllIDs() (out []string) {
 	return
 }
 
+// Snapshot is the state of a Forkable gathered for metrics.
+type Snapshot struct {
+	HeadNum uint64
+	LIBNum  uint64
+	// LowestBlockNum is the lowest block of the complete segment from head to LIB, 0 when there is none.
+	LowestBlockNum uint64
+	// Blocks counts every block held, forks included, PayloadBytes the bytes of their payloads.
+	Blocks       int
+	PayloadBytes uint64
+}
+
+// Snapshot gathers the numbers a metric needs under a single read lock, so a periodic
+// reader takes the lock once per refresh instead of once per number.
+func (p *Forkable) Snapshot() (out Snapshot) {
+	p.RLock()
+	defer p.RUnlock()
+
+	if p.lastBlockSent != nil {
+		out.HeadNum = p.lastBlockSent.Number
+		if segment, reachLib := p.forkDB.CompleteSegment(p.lastBlockSent.AsRef()); reachLib {
+			out.LowestBlockNum = segment[0].BlockNum
+		}
+	}
+	if p.forkDB.HasLIB() {
+		out.LIBNum = p.forkDB.LIBNum()
+	}
+	for _, obj := range p.forkDB.objects {
+		out.Blocks++
+		if fb, ok := obj.(*ForkableBlock); ok && fb.Block != nil {
+			if fb.Block.Payload != nil {
+				out.PayloadBytes += uint64(len(fb.Block.Payload.Value))
+			}
+			out.PayloadBytes += uint64(len(fb.Block.PayloadBuffer))
+		}
+	}
+	return
+}
+
 func (p *Forkable) HeadNum() uint64 {
 	p.RLock()
 	defer p.RUnlock()

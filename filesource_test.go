@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,22 +137,22 @@ func TestFileSource_Run(t *testing.T) {
 	))
 
 	expectedBlocks := []uint64{1, 2, 103, 104}
-	preProcessCount := 0
+	var preProcessCount atomic.Int64
 	preprocessor := PreprocessFunc(func(blk *pbbstream.Block) (any, error) {
-		preProcessCount++
+		preProcessCount.Add(1)
 		return blk.Id, nil
 	})
 
 	testDone := make(chan any)
-	handlerCount := 0
+	var handlerCount atomic.Int64
 	handler := HandlerFunc(func(blk *pbbstream.Block, obj any) error {
+		idx := int(handlerCount.Add(1)) - 1
 		zlog.Debug("test : received block", zap.Stringer("block_ref", blk.AsRef()))
-		require.Equal(t, expectedBlocks[handlerCount], blk.Number)
+		require.Equal(t, expectedBlocks[idx], blk.Number)
 		require.Equal(t, blk.Id, obj.(ObjectWrapper).WrappedObject())
-		if handlerCount >= len(expectedBlocks)-1 {
+		if idx >= len(expectedBlocks)-1 {
 			close(testDone)
 		}
-		handlerCount++
 		return nil
 	})
 
@@ -160,8 +161,8 @@ func TestFileSource_Run(t *testing.T) {
 
 	select {
 	case <-testDone:
-		require.GreaterOrEqual(t, preProcessCount, len(expectedBlocks)) // preprocessor is in parallel
-		require.Equal(t, len(expectedBlocks), handlerCount)
+		require.GreaterOrEqual(t, int(preProcessCount.Load()), len(expectedBlocks)) // preprocessor is in parallel
+		require.Equal(t, len(expectedBlocks), int(handlerCount.Load()))
 	case <-time.After(100 * time.Millisecond):
 		t.Error("Test timeout")
 	}
@@ -217,9 +218,9 @@ func TestFileSourceFromCursor(t *testing.T) {
 		TestBlockWithNumbers("104a", "3a", 104, 0),
 	))
 
-	preProcessCount := 0
+	var preProcessCount atomic.Int64
 	preprocessor := PreprocessFunc(func(blk *pbbstream.Block) (any, error) {
-		preProcessCount++
+		preProcessCount.Add(1)
 		return blk.Id, nil
 	})
 
@@ -232,16 +233,16 @@ func TestFileSourceFromCursor(t *testing.T) {
 		StepNewIrreversible,
 	}
 	testDone := make(chan any)
-	handlerCount := 0
+	var handlerCount atomic.Int64
 	handler := HandlerFunc(func(blk *pbbstream.Block, obj any) error {
+		idx := int(handlerCount.Add(1)) - 1
 		zlog.Debug("test : received block", zap.Stringer("block_ref", blk.AsRef()))
-		require.Equal(t, expectedBlocks[handlerCount].Num(), blk.Number)
-		require.Equal(t, expectedSteps[handlerCount], obj.(Cursorable).Cursor().Step)
+		require.Equal(t, expectedBlocks[idx].Num(), blk.Number)
+		require.Equal(t, expectedSteps[idx], obj.(Cursorable).Cursor().Step)
 		require.Equal(t, blk.Id, obj.(ObjectWrapper).WrappedObject())
-		if handlerCount >= len(expectedBlocks)-1 {
+		if idx >= len(expectedBlocks)-1 {
 			close(testDone)
 		}
-		handlerCount++
 		return nil
 	})
 
@@ -255,8 +256,8 @@ func TestFileSourceFromCursor(t *testing.T) {
 
 	select {
 	case <-testDone:
-		require.GreaterOrEqual(t, preProcessCount, len(expectedBlocks)) // preprocessor is in parallel
-		require.Equal(t, len(expectedBlocks), handlerCount)
+		require.GreaterOrEqual(t, int(preProcessCount.Load()), len(expectedBlocks)) // preprocessor is in parallel
+		require.Equal(t, len(expectedBlocks), int(handlerCount.Load()))
 	case <-time.After(100 * time.Millisecond):
 		t.Error("Test timeout")
 	}
@@ -279,13 +280,13 @@ func TestFileSource_Run_BundleSize1000(t *testing.T) {
 	expectedBlocks := []uint64{1, 2, 998, 999, 1000, 1001}
 
 	testDone := make(chan any)
-	handlerCount := 0
+	var handlerCount atomic.Int64
 	handler := HandlerFunc(func(blk *pbbstream.Block, obj any) error {
-		require.Equal(t, expectedBlocks[handlerCount], blk.Number)
-		if handlerCount >= len(expectedBlocks)-1 {
+		idx := int(handlerCount.Add(1)) - 1
+		require.Equal(t, expectedBlocks[idx], blk.Number)
+		if idx >= len(expectedBlocks)-1 {
 			close(testDone)
 		}
-		handlerCount++
 		return nil
 	})
 
@@ -294,7 +295,7 @@ func TestFileSource_Run_BundleSize1000(t *testing.T) {
 
 	select {
 	case <-testDone:
-		require.Equal(t, len(expectedBlocks), handlerCount)
+		require.Equal(t, len(expectedBlocks), int(handlerCount.Load()))
 	case <-time.After(100 * time.Millisecond):
 		t.Error("Test timeout")
 	}

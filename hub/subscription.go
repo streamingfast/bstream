@@ -103,6 +103,9 @@ func (s *Subscription) push(ppblk *bstream.PreprocessedBlock) error {
 	return nil
 }
 
+// queued is how many blocks wait in the subscription for its consumer.
+func (s *Subscription) queued() int { return len(s.blocks) }
+
 // received must be called each time the consumer takes a block from the channel.
 func (s *Subscription) received() {
 	if len(s.blocks) == 0 {
