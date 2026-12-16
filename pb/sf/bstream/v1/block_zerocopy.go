@@ -28,13 +28,13 @@ const blockFieldTrailer protowire.Number = 30
 // wire type, are skipped without failing. Like proto.Unmarshal, a singular scalar seen several
 // times keeps its last value and a message field seen several times is merged.
 //
-// The returned iox.Range is the byte range, tag and length included, of the trailer (field 30)
-// inside data, or the zero iox.Range when absent. Removing it from data gives a valid
-// serialized Block without trailer, see [iox.Range.Without]. When the trailer is (invalidly)
+// The returned iox.ByteRange is the byte range, tag and length included, of the trailer (field 30)
+// inside data, or the zero iox.ByteRange when absent. Removing it from data gives a valid
+// serialized Block without trailer, see [iox.ByteRange.Without]. When the trailer is (invalidly)
 // repeated, the range is the one of the last occurrence.
 //
 // On error, b is left partially filled and must not be used.
-func (b *Block) UnmarshalZeroCopy(data []byte) (trailer iox.Range, err error) {
+func (b *Block) UnmarshalZeroCopy(data []byte) (trailer iox.ByteRange, err error) {
 	return unmarshalBlock(data, b, false)
 }
 
@@ -42,11 +42,11 @@ func (b *Block) UnmarshalZeroCopy(data []byte) (trailer iox.Range, err error) {
 // deprecated payload_buffer) is skipped without any copy, so b.Payload stays nil. Use it when only
 // the block header (number, id, timestamp, trailer, ...) is needed. The trailer range is returned
 // the same way.
-func (b *Block) UnmarshalHeaderZeroCopy(data []byte) (trailer iox.Range, err error) {
+func (b *Block) UnmarshalHeaderZeroCopy(data []byte) (trailer iox.ByteRange, err error) {
 	return unmarshalBlock(data, b, true)
 }
 
-func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer iox.Range, err error) {
+func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer iox.ByteRange, err error) {
 	b.Reset()
 
 	total := len(data)
@@ -55,7 +55,7 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer iox.Range,
 
 		num, typ, n := protowire.ConsumeTag(data)
 		if n < 0 {
-			return iox.Range{}, protowire.ParseError(n)
+			return iox.ByteRange{}, protowire.ParseError(n)
 		}
 		data = data[n:]
 
@@ -63,7 +63,7 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer iox.Range,
 		case protowire.VarintType:
 			v, n := protowire.ConsumeVarint(data)
 			if n < 0 {
-				return iox.Range{}, protowire.ParseError(n)
+				return iox.ByteRange{}, protowire.ParseError(n)
 			}
 			data = data[n:]
 
@@ -89,19 +89,19 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer iox.Range,
 		case protowire.BytesType:
 			v, n := protowire.ConsumeBytes(data)
 			if n < 0 {
-				return iox.Range{}, protowire.ParseError(n)
+				return iox.ByteRange{}, protowire.ParseError(n)
 			}
 			data = data[n:]
 
 			switch num {
 			case 2:
 				if !utf8.Valid(v) {
-					return iox.Range{}, errors.New("block id is not valid UTF-8")
+					return iox.ByteRange{}, errors.New("block id is not valid UTF-8")
 				}
 				b.Id = string(v)
 			case 3:
 				if !utf8.Valid(v) {
-					return iox.Range{}, errors.New("block parent_id is not valid UTF-8")
+					return iox.ByteRange{}, errors.New("block parent_id is not valid UTF-8")
 				}
 				b.ParentId = string(v)
 			case 4:
@@ -109,7 +109,7 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer iox.Range,
 					b.Timestamp = &timestamppb.Timestamp{}
 				}
 				if err := unmarshalTimestamp(v, b.Timestamp); err != nil {
-					return iox.Range{}, fmt.Errorf("timestamp: %w", err)
+					return iox.ByteRange{}, fmt.Errorf("timestamp: %w", err)
 				}
 			case 8:
 				if !skipPayload {
@@ -123,22 +123,22 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer iox.Range,
 					b.Payload = &anypb.Any{}
 				}
 				if err := unmarshalAny(v, b.Payload); err != nil {
-					return iox.Range{}, fmt.Errorf("payload: %w", err)
+					return iox.ByteRange{}, fmt.Errorf("payload: %w", err)
 				}
 			case blockFieldTrailer:
 				if b.Trailer == nil {
 					b.Trailer = &BlockTrailer{}
 				}
 				if err := unmarshalTrailer(v, b.Trailer); err != nil {
-					return iox.Range{}, fmt.Errorf("trailer: %w", err)
+					return iox.ByteRange{}, fmt.Errorf("trailer: %w", err)
 				}
-				trailer = iox.Range{Start: fieldStart, End: total - len(data)}
+				trailer = iox.ByteRange{Start: fieldStart, End: total - len(data)}
 			}
 
 		default:
 			n := protowire.ConsumeFieldValue(num, typ, data)
 			if n < 0 {
-				return iox.Range{}, protowire.ParseError(n)
+				return iox.ByteRange{}, protowire.ParseError(n)
 			}
 			data = data[n:]
 		}
