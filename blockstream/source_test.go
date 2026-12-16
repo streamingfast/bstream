@@ -17,6 +17,7 @@ package blockstream
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,8 +56,8 @@ func testBlockStreamClient() pbbstream.BlockStreamClient {
 
 func TestSourcePreprocessShutdown(t *testing.T) {
 
-	var s *Source
-	var resetableCounter int
+	var resetableCounter atomic.Int64
+	var current atomic.Pointer[Source] // the source of the running subtest, read by its handlers
 	var dummyPreprocessor = bstream.PreprocessFunc(
 		func(_ *pbbstream.Block) (any, error) {
 			return "", nil
@@ -78,7 +79,7 @@ func TestSourcePreprocessShutdown(t *testing.T) {
 			preprocFunc:    dummyPreprocessor,
 			handler: bstream.HandlerFunc(func(_ *pbbstream.Block, obj any) error {
 				require.NotNil(t, obj)
-				resetableCounter++
+				resetableCounter.Add(1)
 				return nil
 			}),
 			counterValidation: func(counter int) {
@@ -93,7 +94,7 @@ func TestSourcePreprocessShutdown(t *testing.T) {
 			handler: bstream.HandlerFunc(func(_ *pbbstream.Block, obj any) error {
 				require.NotNil(t, obj)
 				time.Sleep(time.Millisecond * 10)
-				resetableCounter++
+				resetableCounter.Add(1)
 				return nil
 			}),
 			counterValidation: func(counter int) {
@@ -111,7 +112,7 @@ func TestSourcePreprocessShutdown(t *testing.T) {
 				}),
 			handler: bstream.HandlerFunc(func(_ *pbbstream.Block, obj any) error {
 				require.NotNil(t, obj)
-				resetableCounter++
+				resetableCounter.Add(1)
 				return nil
 			}),
 			counterValidation: func(counter int) {
@@ -124,7 +125,7 @@ func TestSourcePreprocessShutdown(t *testing.T) {
 			preprocThreads: 3,
 			preprocFunc:    dummyPreprocessor,
 			handler: bstream.HandlerFunc(func(_ *pbbstream.Block, _ any) error {
-				resetableCounter++
+				resetableCounter.Add(1)
 				return errors.New("from_handler")
 			}),
 			counterValidation: func(counter int) {
@@ -137,7 +138,8 @@ func TestSourcePreprocessShutdown(t *testing.T) {
 			preprocThreads: 3,
 			preprocFunc:    dummyPreprocessor,
 			handler: bstream.HandlerFunc(func(_ *pbbstream.Block, _ any) error {
-				resetableCounter++
+				resetableCounter.Add(1)
+				s := current.Load()
 				if s.IsTerminating() {
 					t.Error("should not come in here when shutdown has been called")
 				}
@@ -158,7 +160,7 @@ func TestSourcePreprocessShutdown(t *testing.T) {
 				}),
 			handler: bstream.HandlerFunc(func(_ *pbbstream.Block, obj any) error {
 				require.NotNil(t, obj)
-				resetableCounter++
+				resetableCounter.Add(1)
 				return nil
 			}),
 			counterValidation: func(counter int) {
@@ -170,9 +172,9 @@ func TestSourcePreprocessShutdown(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			resetableCounter = 0
+			resetableCounter.Store(0)
 
-			s = &Source{
+			s := &Source{
 				Shutter:        shutter.New(),
 				ctx:            context.Background(),
 				handler:        test.handler,
@@ -181,6 +183,8 @@ func TestSourcePreprocessShutdown(t *testing.T) {
 				logger:         zlog,
 				requester:      "testRunClient",
 			}
+
+			current.Store(s)
 
 			time.AfterFunc(time.Millisecond*2, func() {
 				s.Shutdown(exitError)
@@ -198,7 +202,7 @@ func TestSourcePreprocessShutdown(t *testing.T) {
 				t.Error("shutdown did not close s.run() correctly")
 			case <-doneChan:
 			}
-			test.counterValidation(resetableCounter)
+			test.counterValidation(int(resetableCounter.Load()))
 		})
 	}
 }

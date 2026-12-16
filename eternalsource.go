@@ -16,6 +16,7 @@ package bstream
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
@@ -40,6 +41,7 @@ type EternalSource struct {
 	sourceFromRefFactory SourceFromRefFactory
 	h                    Handler
 	startBackAt          EternalSourceStartBackAtBlock
+	sourceLock           sync.Mutex // guards currentSource
 	currentSource        Source
 	restartDelay         time.Duration
 
@@ -60,8 +62,11 @@ func NewEternalSource(sf SourceFromRefFactory, h Handler, opts ...EternalSourceO
 
 	es.Shutter = shutter.New()
 	es.Shutter.OnTerminating(func(err error) {
-		if es.currentSource != nil {
-			es.currentSource.Shutdown(err)
+		es.sourceLock.Lock()
+		src := es.currentSource
+		es.sourceLock.Unlock()
+		if src != nil {
+			src.Shutdown(err)
 		}
 	})
 
@@ -113,7 +118,12 @@ func (s *EternalSource) Run() {
 
 		s.logger.Debug("calling sourceFromRefFactory", zap.Stringer("last_processed_block", lastProcessedBlockRef))
 		src := s.sourceFromRefFactory(lastProcessedBlockRef, handler)
-		s.currentSource = src // we'll lock you some day
+		s.sourceLock.Lock()
+		s.currentSource = src
+		s.sourceLock.Unlock()
+		if s.IsTerminating() { // shut down before the source was set, nobody will stop it
+			src.Shutdown(s.Err())
+		}
 		src.Run()
 
 		<-src.Terminating()
