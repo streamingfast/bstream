@@ -1,4 +1,4 @@
-package bstream
+package pbbstream_test
 
 import (
 	"testing"
@@ -22,12 +22,12 @@ func validBlock() *pbbstream.Block {
 	}
 }
 
-func TestValidateBlock(t *testing.T) {
-	require.NoError(t, ValidateBlock(validBlock()))
+func TestBlock_Validate(t *testing.T) {
+	require.NoError(t, validBlock().Validate())
 
 	genesis := validBlock()
 	genesis.Number, genesis.ParentId, genesis.ParentNum, genesis.LibNum = 0, "", 0, 0
-	require.NoError(t, ValidateBlock(genesis))
+	require.NoError(t, genesis.Validate())
 
 	tests := []struct {
 		name   string
@@ -45,31 +45,31 @@ func TestValidateBlock(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			b := validBlock()
 			test.mutate(b)
-			assert.ErrorContains(t, ValidateBlock(b), test.expect)
+			assert.ErrorContains(t, b.Validate(), test.expect)
 		})
 	}
 
 	t.Run("all errors reported", func(t *testing.T) {
-		err := ValidateBlock(&pbbstream.Block{Number: 3})
+		err := (&pbbstream.Block{Number: 3}).Validate()
 		for _, s := range []string{"id is required", "parent_id is required", "timestamp is required", "payload is required"} {
 			assert.ErrorContains(t, err, s)
 		}
 	})
 
-	assert.Error(t, ValidateBlock(nil))
+	assert.Error(t, (*pbbstream.Block)(nil).Validate())
 }
 
-func TestValidateProtocolInit(t *testing.T) {
+func TestProtocolInit_Validate(t *testing.T) {
 	fd := func(n int32) *pbbstream.Features {
 		return &pbbstream.Features{Transport: &pbbstream.Features_Fd{Fd: &pbbstream.Fd{Number: n}}}
 	}
 
-	require.NoError(t, ValidateProtocolInit(&pbbstream.ProtocolInit{}))
-	require.NoError(t, ValidateProtocolInit(&pbbstream.ProtocolInit{Features: fd(3)}))
-	require.NoError(t, ValidateProtocolInit(&pbbstream.ProtocolInit{
+	require.NoError(t, (&pbbstream.ProtocolInit{}).Validate())
+	require.NoError(t, (&pbbstream.ProtocolInit{Features: fd(3)}).Validate())
+	require.NoError(t, (&pbbstream.ProtocolInit{
 		Features: &pbbstream.Features{Encoding: pbbstream.Encoding_BINARY, Compression: pbbstream.Compression_S2},
 		Info:     &pbbstream.Info{Node: &pbbstream.NodeInfo{Name: "geth", Version: "1.0.0"}},
-	}))
+	}).Validate())
 
 	tests := []struct {
 		name   string
@@ -86,9 +86,9 @@ func TestValidateProtocolInit(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assert.ErrorContains(t, ValidateProtocolInit(test.init), test.expect)
+			assert.ErrorContains(t, test.init.Validate(), test.expect)
 		})
 	}
 
-	assert.Error(t, ValidateProtocolInit(nil))
+	assert.Error(t, (*pbbstream.ProtocolInit)(nil).Validate())
 }
