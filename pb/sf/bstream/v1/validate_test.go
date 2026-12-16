@@ -59,6 +59,31 @@ func TestBlock_Validate(t *testing.T) {
 	assert.Error(t, (*pbbstream.Block)(nil).Validate())
 }
 
+// TestBlock_Validate_TimingsNotRequired documents that BlockTimings.first_seen_at (and every other
+// timing) is optional on the wire: validation neither requires nor inspects the trailer.
+func TestBlock_Validate_TimingsNotRequired(t *testing.T) {
+	noTrailer := validBlock()
+	require.NoError(t, noTrailer.Validate())
+
+	emptyTrailer := validBlock()
+	emptyTrailer.Trailer = &pbbstream.BlockTrailer{}
+	require.NoError(t, emptyTrailer.Validate())
+
+	noFirstSeen := validBlock()
+	noFirstSeen.Trailer = &pbbstream.BlockTrailer{Timings: &pbbstream.BlockTimings{
+		StartedAt: timestamppb.Now(),
+		EmittedAt: timestamppb.Now(),
+	}}
+	require.NoError(t, noFirstSeen.Validate(), "first_seen_at is recommended, not required")
+
+	withFirstSeen := validBlock()
+	withFirstSeen.Trailer = &pbbstream.BlockTrailer{Timings: &pbbstream.BlockTimings{
+		FirstSeenAt: timestamppb.Now(),
+		StartedAt:   timestamppb.Now(),
+	}}
+	require.NoError(t, withFirstSeen.Validate())
+}
+
 func TestProtocolInit_Validate(t *testing.T) {
 	fd := func(n int32) *pbbstream.Features {
 		return &pbbstream.Features{Transport: &pbbstream.Features_Fd{Fd: &pbbstream.Fd{Number: n}}}

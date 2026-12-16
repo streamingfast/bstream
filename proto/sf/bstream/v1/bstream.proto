@@ -113,12 +113,15 @@ message Block {
 // block is stored. Everything in it is OPTIONAL.
 message BlockTrailer {
   // Timestamps used to measure the latency of the block across hops, readers skip latency
-  // measurements for a block without it.
+  // measurements for a block without it. Tracers SHOULD set it, with at least `first_seen_at`,
+  // `started_at` and `emitted_at` (see [BlockTimings]).
   optional BlockTimings timings = 1;
 }
 
 // BlockTimings carries the timestamps used to measure the latency of a block across hops.
-// Every field is OPTIONAL, a missing one only disables the measurements that need it.
+// Every field is OPTIONAL on the wire, a missing one only disables the measurements that need it
+// (a missing value means 'unknown'). Tracers SHOULD nonetheless always set `first_seen_at`,
+// `started_at` and `emitted_at`.
 message BlockTimings {
   // Set by the tracer: block execution start (OnBlockStart).
   google.protobuf.Timestamp started_at = 1;
@@ -128,6 +131,23 @@ message BlockTimings {
 
   // Set by the reader ONLY, in memory when the full block is received. Never on the tracer wire.
   google.protobuf.Timestamp received_at = 3;
+
+  // Set by the tracer: the earliest moment the node process has the block (or the first usable
+  // piece of it) that it will later execute. Wall clock, taken on the same host as the reader, so
+  // the difference with `received_at` or `started_at` is exact.
+  //
+  // This is strictly NOT the moment the execution queue picks the block up, that is `started_at`
+  // (OnBlockStart). The gap `first_seen_at` -> `started_at` is the node's intake/queueing delay,
+  // while `emitted_at` - `started_at` is execution only.
+  //
+  // Typical meaning per node kind: arrival from the network or the engine API (for example the
+  // entry of newPayload / block import) for EVM nodes, the first flashblock for flashblocks, the
+  // first slot/shred notification the plugin observes for Solana.
+  //
+  // OPTIONAL on the wire but RECOMMENDED: tracers SHOULD always set it. A tracer that cannot
+  // observe an earlier instant MAY set it equal to `started_at`, which is valid and the expected
+  // fallback. A missing value means 'unknown' and readers skip the stages that need it.
+  google.protobuf.Timestamp first_seen_at = 4;
 }
 
 // BlockMeta is strictly equivalent to Block, except that it doesn't contain the payload
