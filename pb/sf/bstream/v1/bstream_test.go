@@ -5,6 +5,7 @@ import (
 
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 	"github.com/stretchr/testify/assert"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -33,4 +34,12 @@ func TestProtocolInit_MarshalLogObject(t *testing.T) {
 	enc = zapcore.NewMapObjectEncoder()
 	assert.NoError(t, (&pbbstream.ProtocolInit{}).MarshalLogObject(enc))
 	assert.Equal(t, map[string]any{"transport": "inline", "encoding": "BASE64", "compression": "NONE", "checksum": "CRC32C"}, enc.Fields)
+}
+
+func TestProtocolInit_ZapInline(t *testing.T) {
+	enc := zapcore.NewMapObjectEncoder()
+	zap.Inline(&pbbstream.ProtocolInit{Info: &pbbstream.Info{Node: &pbbstream.NodeInfo{Name: "geth", Version: "1.0.0"}}}).AddTo(enc)
+
+	assert.Equal(t, "geth", enc.Fields["node_name"])
+	assert.Equal(t, "inline", enc.Fields["transport"])
 }
