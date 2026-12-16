@@ -660,7 +660,8 @@ func (x *Block) GetTrailer() *BlockTrailer {
 type BlockTrailer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Timestamps used to measure the latency of the block across hops, readers skip latency
-	// measurements for a block without it.
+	// measurements for a block without it. Tracers SHOULD set it, with at least `first_seen_at`,
+	// `started_at` and `emitted_at` (see [BlockTimings]).
 	Timings       *BlockTimings `protobuf:"bytes,1,opt,name=timings,proto3,oneof" json:"timings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -704,7 +705,9 @@ func (x *BlockTrailer) GetTimings() *BlockTimings {
 }
 
 // BlockTimings carries the timestamps used to measure the latency of a block across hops.
-// Every field is OPTIONAL, a missing one only disables the measurements that need it.
+// Every field is OPTIONAL on the wire, a missing one only disables the measurements that need it
+// (a missing value means 'unknown'). Tracers SHOULD nonetheless always set `first_seen_at`,
+// `started_at` and `emitted_at`.
 type BlockTimings struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Set by the tracer: block execution start (OnBlockStart).
@@ -712,7 +715,23 @@ type BlockTimings struct {
 	// Set by the tracer: start of the render, before the marshal.
 	EmittedAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=emitted_at,json=emittedAt,proto3" json:"emitted_at,omitempty"`
 	// Set by the reader ONLY, in memory when the full block is received. Never on the tracer wire.
-	ReceivedAt    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	ReceivedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
+	// Set by the tracer: the earliest moment the node process has the block (or the first usable
+	// piece of it) that it will later execute. Wall clock, taken on the same host as the reader, so
+	// the difference with `received_at` or `started_at` is exact.
+	//
+	// This is strictly NOT the moment the execution queue picks the block up, that is `started_at`
+	// (OnBlockStart). The gap `first_seen_at` -> `started_at` is the node's intake/queueing delay,
+	// while `emitted_at` - `started_at` is execution only.
+	//
+	// Typical meaning per node kind: arrival from the network or the engine API (for example the
+	// entry of newPayload / block import) for EVM nodes, the first flashblock for flashblocks, the
+	// first slot/shred notification the plugin observes for Solana.
+	//
+	// OPTIONAL on the wire but RECOMMENDED: tracers SHOULD always set it. A tracer that cannot
+	// observe an earlier instant MAY set it equal to `started_at`, which is valid and the expected
+	// fallback. A missing value means 'unknown' and readers skip the stages that need it.
+	FirstSeenAt   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=first_seen_at,json=firstSeenAt,proto3" json:"first_seen_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -764,6 +783,13 @@ func (x *BlockTimings) GetEmittedAt() *timestamppb.Timestamp {
 func (x *BlockTimings) GetReceivedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ReceivedAt
+	}
+	return nil
+}
+
+func (x *BlockTimings) GetFirstSeenAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FirstSeenAt
 	}
 	return nil
 }
@@ -1448,8 +1474,8 @@ var file_sf_bstream_v1_bstream_proto_rawDesc = string([]byte{
 	0x73, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1b, 0x2e, 0x73, 0x66, 0x2e, 0x62, 0x73, 0x74,
 	0x72, 0x65, 0x61, 0x6d, 0x2e, 0x76, 0x31, 0x2e, 0x42, 0x6c, 0x6f, 0x63, 0x6b, 0x54, 0x69, 0x6d,
 	0x69, 0x6e, 0x67, 0x73, 0x48, 0x00, 0x52, 0x07, 0x74, 0x69, 0x6d, 0x69, 0x6e, 0x67, 0x73, 0x88,
-	0x01, 0x01, 0x42, 0x0a, 0x0a, 0x08, 0x5f, 0x74, 0x69, 0x6d, 0x69, 0x6e, 0x67, 0x73, 0x22, 0xc1,
-	0x01, 0x0a, 0x0c, 0x42, 0x6c, 0x6f, 0x63, 0x6b, 0x54, 0x69, 0x6d, 0x69, 0x6e, 0x67, 0x73, 0x12,
+	0x01, 0x01, 0x42, 0x0a, 0x0a, 0x08, 0x5f, 0x74, 0x69, 0x6d, 0x69, 0x6e, 0x67, 0x73, 0x22, 0x81,
+	0x02, 0x0a, 0x0c, 0x42, 0x6c, 0x6f, 0x63, 0x6b, 0x54, 0x69, 0x6d, 0x69, 0x6e, 0x67, 0x73, 0x12,
 	0x39, 0x0a, 0x0a, 0x73, 0x74, 0x61, 0x72, 0x74, 0x65, 0x64, 0x5f, 0x61, 0x74, 0x18, 0x01, 0x20,
 	0x01, 0x28, 0x0b, 0x32, 0x1a, 0x2e, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2e, 0x70, 0x72, 0x6f,
 	0x74, 0x6f, 0x62, 0x75, 0x66, 0x2e, 0x54, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d, 0x70, 0x52,
@@ -1461,6 +1487,10 @@ var file_sf_bstream_v1_bstream_proto_rawDesc = string([]byte{
 	0x64, 0x5f, 0x61, 0x74, 0x18, 0x03, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1a, 0x2e, 0x67, 0x6f, 0x6f,
 	0x67, 0x6c, 0x65, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x62, 0x75, 0x66, 0x2e, 0x54, 0x69, 0x6d,
 	0x65, 0x73, 0x74, 0x61, 0x6d, 0x70, 0x52, 0x0a, 0x72, 0x65, 0x63, 0x65, 0x69, 0x76, 0x65, 0x64,
+	0x41, 0x74, 0x12, 0x3e, 0x0a, 0x0d, 0x66, 0x69, 0x72, 0x73, 0x74, 0x5f, 0x73, 0x65, 0x65, 0x6e,
+	0x5f, 0x61, 0x74, 0x18, 0x04, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1a, 0x2e, 0x67, 0x6f, 0x6f, 0x67,
+	0x6c, 0x65, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x62, 0x75, 0x66, 0x2e, 0x54, 0x69, 0x6d, 0x65,
+	0x73, 0x74, 0x61, 0x6d, 0x70, 0x52, 0x0b, 0x66, 0x69, 0x72, 0x73, 0x74, 0x53, 0x65, 0x65, 0x6e,
 	0x41, 0x74, 0x22, 0x8a, 0x02, 0x0a, 0x09, 0x42, 0x6c, 0x6f, 0x63, 0x6b, 0x4d, 0x65, 0x74, 0x61,
 	0x12, 0x16, 0x0a, 0x06, 0x6e, 0x75, 0x6d, 0x62, 0x65, 0x72, 0x18, 0x01, 0x20, 0x01, 0x28, 0x04,
 	0x52, 0x06, 0x6e, 0x75, 0x6d, 0x62, 0x65, 0x72, 0x12, 0x0e, 0x0a, 0x02, 0x69, 0x64, 0x18, 0x02,
@@ -1607,24 +1637,25 @@ var file_sf_bstream_v1_bstream_proto_depIdxs = []int32{
 	21, // 10: sf.bstream.v1.BlockTimings.started_at:type_name -> google.protobuf.Timestamp
 	21, // 11: sf.bstream.v1.BlockTimings.emitted_at:type_name -> google.protobuf.Timestamp
 	21, // 12: sf.bstream.v1.BlockTimings.received_at:type_name -> google.protobuf.Timestamp
-	21, // 13: sf.bstream.v1.BlockMeta.timestamp:type_name -> google.protobuf.Timestamp
-	9,  // 14: sf.bstream.v1.BlockMeta.trailer:type_name -> sf.bstream.v1.BlockTrailer
-	14, // 15: sf.bstream.v1.GenericBlockIndex.kv:type_name -> sf.bstream.v1.KeyToBitmap
-	16, // 16: sf.bstream.v1.ProtocolInit.features:type_name -> sf.bstream.v1.Features
-	19, // 17: sf.bstream.v1.ProtocolInit.info:type_name -> sf.bstream.v1.Info
-	17, // 18: sf.bstream.v1.Features.inline:type_name -> sf.bstream.v1.Inline
-	18, // 19: sf.bstream.v1.Features.fd:type_name -> sf.bstream.v1.Fd
-	2,  // 20: sf.bstream.v1.Features.encoding:type_name -> sf.bstream.v1.Encoding
-	3,  // 21: sf.bstream.v1.Features.compression:type_name -> sf.bstream.v1.Compression
-	4,  // 22: sf.bstream.v1.Features.checksum:type_name -> sf.bstream.v1.Checksum
-	20, // 23: sf.bstream.v1.Info.node:type_name -> sf.bstream.v1.NodeInfo
-	6,  // 24: sf.bstream.v1.BlockStream.Blocks:input_type -> sf.bstream.v1.BlockRequest
-	8,  // 25: sf.bstream.v1.BlockStream.Blocks:output_type -> sf.bstream.v1.Block
-	25, // [25:26] is the sub-list for method output_type
-	24, // [24:25] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	21, // 13: sf.bstream.v1.BlockTimings.first_seen_at:type_name -> google.protobuf.Timestamp
+	21, // 14: sf.bstream.v1.BlockMeta.timestamp:type_name -> google.protobuf.Timestamp
+	9,  // 15: sf.bstream.v1.BlockMeta.trailer:type_name -> sf.bstream.v1.BlockTrailer
+	14, // 16: sf.bstream.v1.GenericBlockIndex.kv:type_name -> sf.bstream.v1.KeyToBitmap
+	16, // 17: sf.bstream.v1.ProtocolInit.features:type_name -> sf.bstream.v1.Features
+	19, // 18: sf.bstream.v1.ProtocolInit.info:type_name -> sf.bstream.v1.Info
+	17, // 19: sf.bstream.v1.Features.inline:type_name -> sf.bstream.v1.Inline
+	18, // 20: sf.bstream.v1.Features.fd:type_name -> sf.bstream.v1.Fd
+	2,  // 21: sf.bstream.v1.Features.encoding:type_name -> sf.bstream.v1.Encoding
+	3,  // 22: sf.bstream.v1.Features.compression:type_name -> sf.bstream.v1.Compression
+	4,  // 23: sf.bstream.v1.Features.checksum:type_name -> sf.bstream.v1.Checksum
+	20, // 24: sf.bstream.v1.Info.node:type_name -> sf.bstream.v1.NodeInfo
+	6,  // 25: sf.bstream.v1.BlockStream.Blocks:input_type -> sf.bstream.v1.BlockRequest
+	8,  // 26: sf.bstream.v1.BlockStream.Blocks:output_type -> sf.bstream.v1.Block
+	26, // [26:27] is the sub-list for method output_type
+	25, // [25:26] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_sf_bstream_v1_bstream_proto_init() }

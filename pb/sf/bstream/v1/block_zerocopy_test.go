@@ -25,6 +25,7 @@ func testTrailer(r *rand.Rand, withReceived bool) *pbbstream.BlockTrailer {
 	t := &pbbstream.BlockTimings{StartedAt: ts(), EmittedAt: ts()}
 	if withReceived {
 		t.ReceivedAt = ts()
+		t.FirstSeenAt = ts()
 	}
 	return &pbbstream.BlockTrailer{Timings: t}
 }
@@ -208,6 +209,78 @@ func TestBlock_UnmarshalZeroCopy_RepeatedTrailerMergeLikeProto(t *testing.T) {
 	assert.Equal(t, iox.ByteRange{Start: len(a), End: len(data)}, trailer, "range is the last occurrence")
 }
 
+func TestBlock_UnmarshalZeroCopy_FirstSeenAt(t *testing.T) {
+	started := &timestamppb.Timestamp{Seconds: 100, Nanos: 5}
+	emitted := &timestamppb.Timestamp{Seconds: 101, Nanos: 6}
+	received := &timestamppb.Timestamp{Seconds: 102, Nanos: 7}
+	firstSeen := &timestamppb.Timestamp{Seconds: 99, Nanos: 999}
+
+	tests := []struct {
+		name    string
+		timings *pbbstream.BlockTimings
+		expect  func(t *testing.T, got *pbbstream.BlockTimings)
+	}{
+		{"present alone", &pbbstream.BlockTimings{FirstSeenAt: firstSeen}, func(t *testing.T, got *pbbstream.BlockTimings) {
+			assert.True(t, proto.Equal(firstSeen, got.FirstSeenAt))
+			assert.Nil(t, got.StartedAt)
+		}},
+		{"absent", &pbbstream.BlockTimings{StartedAt: started, EmittedAt: emitted}, func(t *testing.T, got *pbbstream.BlockTimings) {
+			assert.Nil(t, got.FirstSeenAt, "absent means unknown")
+		}},
+		{"equal to started_at", &pbbstream.BlockTimings{FirstSeenAt: started, StartedAt: started}, func(t *testing.T, got *pbbstream.BlockTimings) {
+			assert.True(t, proto.Equal(got.StartedAt, got.FirstSeenAt))
+		}},
+		{"with all others", &pbbstream.BlockTimings{FirstSeenAt: firstSeen, StartedAt: started, EmittedAt: emitted, ReceivedAt: received}, func(t *testing.T, got *pbbstream.BlockTimings) {
+			assert.True(t, proto.Equal(firstSeen, got.FirstSeenAt))
+			assert.True(t, proto.Equal(started, got.StartedAt))
+			assert.True(t, proto.Equal(emitted, got.EmittedAt))
+			assert.True(t, proto.Equal(received, got.ReceivedAt))
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			block := &pbbstream.Block{Number: 1, Id: "b1", Trailer: &pbbstream.BlockTrailer{Timings: test.timings}}
+			data, err := proto.Marshal(block)
+			require.NoError(t, err)
+
+			got := &pbbstream.Block{}
+			_, err = got.UnmarshalZeroCopy(data)
+			require.NoError(t, err)
+			requireSameAsProto(t, data, got)
+			test.expect(t, got.Trailer.Timings)
+		})
+	}
+
+	t.Run("unknown fields still skipped", func(t *testing.T) {
+		// BlockTimings field 5 is not defined: it must be skipped, not mistaken for a timestamp.
+		raw := protowire.AppendTag(nil, 4, protowire.BytesType)
+		raw = protowire.AppendBytes(raw, mustMarshal(t, firstSeen))
+		raw = protowire.AppendTag(raw, 5, protowire.BytesType)
+		raw = protowire.AppendBytes(raw, []byte("unknown"))
+		raw = protowire.AppendTag(raw, 6, protowire.VarintType)
+		raw = protowire.AppendVarint(raw, 42)
+
+		trailer := protowire.AppendTag(nil, 1, protowire.BytesType)
+		trailer = protowire.AppendBytes(trailer, raw)
+		data := protowire.AppendTag(nil, 30, protowire.BytesType)
+		data = protowire.AppendBytes(data, trailer)
+
+		got := &pbbstream.Block{}
+		_, err := got.UnmarshalZeroCopy(data)
+		require.NoError(t, err)
+		assert.True(t, proto.Equal(firstSeen, got.Trailer.Timings.FirstSeenAt))
+		assert.Nil(t, got.Trailer.Timings.StartedAt)
+		assert.Nil(t, got.Trailer.Timings.ReceivedAt)
+	})
+}
+
+func mustMarshal(t *testing.T, m proto.Message) []byte {
+	t.Helper()
+	data, err := proto.Marshal(m)
+	require.NoError(t, err)
+	return data
+}
+
 func TestBlock_UnmarshalZeroCopy_PayloadAliasesInput(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
 	block := testBlock(r, 4096, true)
@@ -288,6 +361,7 @@ func TestBlock_UnmarshalZeroCopy_CoversAllFields(t *testing.T) {
 	r := rand.New(rand.NewPCG(11, 12))
 	full := testBlock(r, 32, true)
 	full.Trailer.Timings.ReceivedAt = &timestamppb.Timestamp{Seconds: 5, Nanos: 6}
+	full.Trailer.Timings.FirstSeenAt = &timestamppb.Timestamp{Seconds: 7, Nanos: 8}
 	full.PartialIndex = 3
 	full.LastPartial = true
 	full.PayloadKind = pbbstream.Protocol_ETH

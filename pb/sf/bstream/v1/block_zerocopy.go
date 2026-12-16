@@ -245,7 +245,7 @@ func unmarshalTimings(data []byte, t *BlockTimings) error {
 		}
 		data = data[n:]
 
-		if typ == protowire.BytesType && num >= 1 && num <= 3 {
+		if typ == protowire.BytesType && num >= 1 && num <= 4 {
 			v, n := protowire.ConsumeBytes(data)
 			if n < 0 {
 				return protowire.ParseError(n)
@@ -260,6 +260,8 @@ func unmarshalTimings(data []byte, t *BlockTimings) error {
 				target = &t.EmittedAt
 			case 3:
 				target = &t.ReceivedAt
+			case 4:
+				target = &t.FirstSeenAt
 			}
 			if *target == nil {
 				*target = &timestamppb.Timestamp{}

@@ -123,6 +123,7 @@ func (m *BlockTimings) CloneVT() *BlockTimings {
 	r.StartedAt = (*timestamppb.Timestamp)((*timestamppb1.Timestamp)(m.StartedAt).CloneVT())
 	r.EmittedAt = (*timestamppb.Timestamp)((*timestamppb1.Timestamp)(m.EmittedAt).CloneVT())
 	r.ReceivedAt = (*timestamppb.Timestamp)((*timestamppb1.Timestamp)(m.ReceivedAt).CloneVT())
+	r.FirstSeenAt = (*timestamppb.Timestamp)((*timestamppb1.Timestamp)(m.FirstSeenAt).CloneVT())
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -688,6 +689,16 @@ func (m *BlockTimings) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.FirstSeenAt != nil {
+		size, err := (*timestamppb1.Timestamp)(m.FirstSeenAt).MarshalToSizedBufferVT(dAtA[:i])
+		if err != nil {
+			return 0, err
+		}
+		i -= size
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
+		i--
+		dAtA[i] = 0x22
 	}
 	if m.ReceivedAt != nil {
 		size, err := (*timestamppb1.Timestamp)(m.ReceivedAt).MarshalToSizedBufferVT(dAtA[:i])
@@ -1392,6 +1403,10 @@ func (m *BlockTimings) SizeVT() (n int) {
 	}
 	if m.ReceivedAt != nil {
 		l = (*timestamppb1.Timestamp)(m.ReceivedAt).SizeVT()
+		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
+	}
+	if m.FirstSeenAt != nil {
+		l = (*timestamppb1.Timestamp)(m.FirstSeenAt).SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
 	n += len(m.unknownFields)
@@ -2585,6 +2600,42 @@ func (m *BlockTimings) UnmarshalVT(dAtA []byte) error {
 				m.ReceivedAt = &timestamppb.Timestamp{}
 			}
 			if err := (*timestamppb1.Timestamp)(m.ReceivedAt).UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field FirstSeenAt", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protohelpers.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.FirstSeenAt == nil {
+				m.FirstSeenAt = &timestamppb.Timestamp{}
+			}
+			if err := (*timestamppb1.Timestamp)(m.FirstSeenAt).UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
 			iNdEx = postIndex
