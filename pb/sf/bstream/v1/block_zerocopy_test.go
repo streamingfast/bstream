@@ -244,6 +244,24 @@ func TestBlock_UnmarshalZeroCopy_Errors(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestBlock_UnmarshalCopy(t *testing.T) {
+	r := rand.New(rand.NewPCG(17, 18))
+	block := testBlock(r, 4096, true)
+	data, err := proto.Marshal(block)
+	require.NoError(t, err)
+
+	got := &pbbstream.Block{}
+	trailer, err := got.UnmarshalCopy(data)
+	require.NoError(t, err)
+	requireSameAsProto(t, data, got)
+	assert.Equal(t, len(data), trailer.End)
+
+	// the block does not reference the buffer: overwriting it changes nothing
+	want := proto.Clone(got)
+	clear(data)
+	assert.True(t, proto.Equal(want, got))
+}
+
 func TestBlock_UnmarshalHeaderZeroCopy(t *testing.T) {
 	r := rand.New(rand.NewPCG(9, 10))
 	block := testBlock(r, 1024, true)
@@ -392,12 +410,47 @@ func BenchmarkUnmarshalBlock(b *testing.B) {
 				}
 			}
 		})
+		b.Run(fmt.Sprintf("copy/payload=%dKiB", size>>10), func(b *testing.B) {
+			b.SetBytes(int64(len(data)))
+			b.ReportAllocs()
+			for b.Loop() {
+				blk := &pbbstream.Block{}
+				if _, err := blk.UnmarshalCopy(data); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 		b.Run(fmt.Sprintf("header/payload=%dKiB", size>>10), func(b *testing.B) {
 			b.SetBytes(int64(len(data)))
 			b.ReportAllocs()
 			for b.Loop() {
 				blk := &pbbstream.Block{}
 				if _, err := blk.UnmarshalHeaderZeroCopy(data); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkMarshalBlock(b *testing.B) {
+	r := rand.New(rand.NewPCG(19, 20))
+
+	for _, size := range []int{350 << 10, 2300 << 10} {
+		block := testBlock(r, size, true)
+
+		b.Run(fmt.Sprintf("proto/payload=%dKiB", size>>10), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := proto.Marshal(block); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("vtproto/payload=%dKiB", size>>10), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := block.MarshalVT(); err != nil {
 					b.Fatal(err)
 				}
 			}

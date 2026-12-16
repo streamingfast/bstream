@@ -1,6 +1,7 @@
 package pbbstream
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"unicode/utf8"
@@ -15,33 +16,54 @@ import (
 // test walks the Block descriptor and fails when a field has no decode case in [unmarshalBlock].
 const blockFieldTrailer protowire.Number = 30
 
-// UnmarshalZeroCopy decodes a serialized Block into b, replacing its content, the same way
-// proto.Unmarshal would but without copying the payload.
+// UnmarshalZeroCopy decodes a serialized [Block] into b, replacing its content, the same way
+// [google.golang.org/protobuf/proto.Unmarshal] would but without copying the payload.
 //
-// ZERO-COPY CONTRACT: b.Payload.Value (and the deprecated b.PayloadBuffer) ALIASES data. The
-// caller must not modify or reuse data for as long as b, or any slice taken from it, is in use,
-// which means a buffer per block: never one recycled for the next block while b is alive.
-// Appending to the aliased slices is safe (their capacity is clipped) but they must be treated
-// as read only.
+// # Zero-copy contract
 //
-// Fields are visited in any order. Unknown fields, and known fields carrying an unexpected
-// wire type, are skipped without failing. Like proto.Unmarshal, a singular scalar seen several
-// times keeps its last value and a message field seen several times is merged.
+// [Block.Payload] value (and the deprecated [Block.PayloadBuffer]) ALIASES data. The caller must
+// not modify or reuse data for as long as b, or any slice taken from it, is in use, which means
+// a buffer per block: never one recycled for the next block while b is alive. Appending to the
+// aliased slices is safe (their capacity is clipped) but they must be treated as read only. Use
+// [Block.UnmarshalCopy] when the buffer cannot be kept.
 //
-// The returned iox.ByteRange is the byte range, tag and length included, of the trailer (field 30)
-// inside data, or the zero iox.ByteRange when absent. Removing it from data gives a valid
-// serialized Block without trailer, see [iox.ByteRange.Without]. When the trailer is (invalidly)
-// repeated, the range is the one of the last occurrence.
+// # Decoding rules
 //
-// On error, b is left partially filled and must not be used.
+// Fields are visited in any order. Unknown fields, and known fields carrying an unexpected wire
+// type, are skipped without failing. Like [google.golang.org/protobuf/proto.Unmarshal], a singular scalar seen several times
+// keeps its last value and a message field seen several times is merged. On error, b is left
+// partially filled and must not be used.
+//
+// # Trailer
+//
+// The returned [iox.ByteRange] is the byte range, tag and length included, of the [Block.Trailer]
+// (field 30) inside data, or the zero [iox.ByteRange] when absent. Removing it from data (see
+// [iox.ByteRange.Without]) gives a valid serialized [Block] without trailer. When the trailer is
+// (invalidly) repeated, the range is the one of the last occurrence.
 func (b *Block) UnmarshalZeroCopy(data []byte) (trailer iox.ByteRange, err error) {
 	return unmarshalBlock(data, b, false)
 }
 
+// UnmarshalCopy is [Block.UnmarshalZeroCopy] for a buffer that cannot be kept: the payload is
+// copied with a single allocation, so b does not reference data once it returns. It is still
+// faster than [google.golang.org/protobuf/proto.Unmarshal] since the rest of the block is decoded by hand.
+func (b *Block) UnmarshalCopy(data []byte) (trailer iox.ByteRange, err error) {
+	trailer, err = unmarshalBlock(data, b, false)
+	if err != nil {
+		return iox.ByteRange{}, err
+	}
+
+	if b.Payload != nil {
+		b.Payload.Value = bytes.Clone(b.Payload.Value)
+	}
+	b.PayloadBuffer = bytes.Clone(b.PayloadBuffer)
+	return trailer, nil
+}
+
 // UnmarshalHeaderZeroCopy is [Block.UnmarshalZeroCopy] without the payload: field 11 (and the
-// deprecated payload_buffer) is skipped without any copy, so b.Payload stays nil. Use it when only
-// the block header (number, id, timestamp, trailer, ...) is needed. The trailer range is returned
-// the same way.
+// deprecated payload_buffer) is skipped without any copy, so [Block.Payload] stays nil. Use it
+// when only the block header (number, id, timestamp, trailer, ...) is needed. The trailer range
+// is returned the same way. Nothing in b references data afterwards.
 func (b *Block) UnmarshalHeaderZeroCopy(data []byte) (trailer iox.ByteRange, err error) {
 	return unmarshalBlock(data, b, true)
 }

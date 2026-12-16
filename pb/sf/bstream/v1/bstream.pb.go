@@ -773,7 +773,9 @@ func (x *BlockTimings) GetReceivedAt() *timestamppb.Timestamp {
 //
 // First, it's used to store block meta information on disk or on a KV store. Second,
 // it serves the purpose of being a lighter version of Block, that can to `proto.Unmarshal`
-// a real `Block` while ignoring the payload.
+// a real `Block` while ignoring the payload. Reading the header of a serialized `Block`
+// without its payload is now best done with `Block.UnmarshalHeaderZeroCopy` (Go), which
+// does not need this message.
 //
 // **Required** Alignment of the fields in this struct is **required** to be the same as
 // `Block` to allow for `proto.Unmarshal` to work.
