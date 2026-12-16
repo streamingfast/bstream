@@ -18,25 +18,25 @@ func (b *Block) Validate() error {
 	}
 
 	var errs []error
-	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	addError := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	if b.Id == "" {
-		fail("block %d: id is required", b.Number)
+		addError("block %d: id is required", b.Number)
 	}
 	if b.Number > 0 {
 		if b.ParentId == "" {
-			fail("block %d: parent_id is required", b.Number)
+			addError("block %d: parent_id is required", b.Number)
 		}
 	}
 	if b.Timestamp == nil {
-		fail("block %d: timestamp is required", b.Number)
+		addError("block %d: timestamp is required", b.Number)
 	} else if err := b.Timestamp.CheckValid(); err != nil {
-		fail("block %d: timestamp is invalid: %w", b.Number, err)
+		addError("block %d: timestamp is invalid: %w", b.Number, err)
 	}
 	if b.Payload == nil {
-		fail("block %d: payload is required", b.Number)
+		addError("block %d: payload is required", b.Number)
 	} else if b.Payload.TypeUrl == "" {
-		fail("block %d: payload.type_url is required", b.Number)
+		addError("block %d: payload.type_url is required", b.Number)
 	}
 
 	return errors.Join(errs...)
@@ -51,36 +51,36 @@ func (init *ProtocolInit) Validate() error {
 	}
 
 	var errs []error
-	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	addError := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	if f := init.Features; f != nil {
 		switch t := f.Transport.(type) {
 		case nil, *Features_Inline:
 		case *Features_Fd:
 			if t.Fd == nil || t.Fd.Number <= 0 {
-				fail("features.fd: number is required and must be positive")
+				addError("features.fd: number is required and must be positive")
 			}
 		default:
-			fail("features.transport: unknown transport %T", t)
+			addError("features.transport: unknown transport %T", t)
 		}
 
 		if _, ok := Encoding_name[int32(f.Encoding)]; !ok {
-			fail("features.encoding: unknown value %d", int32(f.Encoding))
+			addError("features.encoding: unknown value %d", int32(f.Encoding))
 		}
 		if _, ok := Compression_name[int32(f.Compression)]; !ok {
-			fail("features.compression: unknown value %d", int32(f.Compression))
+			addError("features.compression: unknown value %d", int32(f.Compression))
 		}
 		if _, ok := Checksum_name[int32(f.Checksum)]; !ok {
-			fail("features.checksum: unknown value %d", int32(f.Checksum))
+			addError("features.checksum: unknown value %d", int32(f.Checksum))
 		}
 	}
 
 	if node := init.GetInfo().GetNode(); node != nil {
 		if node.Name == "" {
-			fail("info.node: name is required")
+			addError("info.node: name is required")
 		}
 		if node.Version == "" {
-			fail("info.node: version is required")
+			addError("info.node: version is required")
 		}
 	}
 
