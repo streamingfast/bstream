@@ -1,0 +1,49 @@
+name: Buf
+
+on:
+  pull_request:
+  push:
+    tags:
+      - v*
+    branches:
+      - develop
+
+jobs:
+  buf:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup buf
+        uses: bufbuild/buf-setup-action@v1
+        with:
+          github_token: ${{ github.token }}
+
+      - name: Lint protos
+        uses: bufbuild/buf-lint-action@v1
+        with:
+          input: proto
+
+      - name: Check for breaking changes
+        if: github.event_name == 'pull_request'
+        uses: bufbuild/buf-breaking-action@v1
+        with:
+          input: proto
+          against: "https://github.com/${{ github.repository }}.git#branch=${{ github.base_ref }},subdir=proto"
+
+      - name: Push to Buf registry
+        if: github.event_name != 'pull_request'
+        env:
+          BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
+        run: |
+          # --git-metadata sets labels from git branches/tags and the source control URL
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            # For tags, also push to 'main' label so docs stay up to date
+            buf push proto --error-format=github-actions --git-metadata --label=main
+          else
+            buf push proto --error-format=github-actions --git-metadata
+          fi

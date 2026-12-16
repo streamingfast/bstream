@@ -34,6 +34,20 @@ Handlers include:
 * A few _gates_, that allow the flowing of blocks only upon certain conditions (_BlockNumGate_, _BlockIDGate_, _RealtimeGate_, _RealtimeTripper_, which can be inclusive or exclusive). See [gates.go](gates.go).
 
 
+## Protobuf on the Buf Schema Registry
+
+The `proto/` directory is published as [`buf.build/streamingfast/bstream`](https://buf.build/streamingfast/bstream).
+Other repositories depend on it instead of vendoring the file, in their `buf.yaml`:
+
+```yaml
+deps:
+  - buf.build/streamingfast/bstream
+```
+
+The `Buf` GitHub workflow lints and checks for breaking changes on pull requests, and pushes
+to the registry on each merge to `develop` (label `develop`) and on each `v*` tag (labels `v*` and `main`).
+To push by hand (needs `BUF_TOKEN`): `buf push proto --git-metadata`.
+
 ## Contributing
 
 **Issues and PR in this repo related strictly to the low-level functionalities of bstream**
