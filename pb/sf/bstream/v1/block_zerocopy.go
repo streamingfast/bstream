@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"github.com/streamingfast/bstream/iox"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -13,38 +14,6 @@ import (
 // blockFieldTrailer is the field number of [Block.Trailer], always the highest of the message. A
 // test walks the Block descriptor and fails when a field has no decode case in [unmarshalBlock].
 const blockFieldTrailer protowire.Number = 30
-
-// ByteRange is a half open [Start, End) byte range inside a serialized message. The zero
-// value means "absent".
-type ByteRange struct {
-	Start int
-	End   int
-}
-
-// IsZero returns true when the range is absent.
-func (r ByteRange) IsZero() bool { return r.End <= r.Start }
-
-// Len returns the number of bytes covered by the range.
-func (r ByteRange) Len() int { return max(r.End-r.Start, 0) }
-
-// Bytes returns the sub slice of data covered by the range, without copy. data must be the
-// buffer the range was obtained from.
-func (r ByteRange) Bytes(data []byte) []byte {
-	if r.IsZero() {
-		return nil
-	}
-	return data[r.Start:r.End]
-}
-
-// Without returns data split in the (up to) two segments left once the range is removed,
-// without copy and without re-marshaling. When the range is absent, or last in data (the
-// canonical order), the second segment is empty.
-func (r ByteRange) Without(data []byte) (head, tail []byte) {
-	if r.IsZero() {
-		return data, nil
-	}
-	return data[:r.Start], data[r.End:]
-}
 
 // UnmarshalZeroCopy decodes a serialized Block into b, replacing its content, the same way
 // proto.Unmarshal would but without copying the payload.
@@ -59,13 +28,13 @@ func (r ByteRange) Without(data []byte) (head, tail []byte) {
 // wire type, are skipped without failing. Like proto.Unmarshal, a singular scalar seen several
 // times keeps its last value and a message field seen several times is merged.
 //
-// The returned ByteRange is the byte range, tag and length included, of the trailer (field 30)
-// inside data, or the zero ByteRange when absent. Removing it from data gives a valid
-// serialized Block without trailer, see [ByteRange.Without]. When the trailer is (invalidly)
+// The returned iox.Range is the byte range, tag and length included, of the trailer (field 30)
+// inside data, or the zero iox.Range when absent. Removing it from data gives a valid
+// serialized Block without trailer, see [iox.Range.Without]. When the trailer is (invalidly)
 // repeated, the range is the one of the last occurrence.
 //
 // On error, b is left partially filled and must not be used.
-func (b *Block) UnmarshalZeroCopy(data []byte) (trailer ByteRange, err error) {
+func (b *Block) UnmarshalZeroCopy(data []byte) (trailer iox.Range, err error) {
 	return unmarshalBlock(data, b, false)
 }
 
@@ -73,11 +42,11 @@ func (b *Block) UnmarshalZeroCopy(data []byte) (trailer ByteRange, err error) {
 // deprecated payload_buffer) is skipped without any copy, so b.Payload stays nil. Use it when only
 // the block header (number, id, timestamp, trailer, ...) is needed. The trailer range is returned
 // the same way.
-func (b *Block) UnmarshalHeaderZeroCopy(data []byte) (trailer ByteRange, err error) {
+func (b *Block) UnmarshalHeaderZeroCopy(data []byte) (trailer iox.Range, err error) {
 	return unmarshalBlock(data, b, true)
 }
 
-func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer ByteRange, err error) {
+func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer iox.Range, err error) {
 	b.Reset()
 
 	total := len(data)
@@ -86,7 +55,7 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer ByteRange,
 
 		num, typ, n := protowire.ConsumeTag(data)
 		if n < 0 {
-			return ByteRange{}, protowire.ParseError(n)
+			return iox.Range{}, protowire.ParseError(n)
 		}
 		data = data[n:]
 
@@ -94,7 +63,7 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer ByteRange,
 		case protowire.VarintType:
 			v, n := protowire.ConsumeVarint(data)
 			if n < 0 {
-				return ByteRange{}, protowire.ParseError(n)
+				return iox.Range{}, protowire.ParseError(n)
 			}
 			data = data[n:]
 
@@ -120,19 +89,19 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer ByteRange,
 		case protowire.BytesType:
 			v, n := protowire.ConsumeBytes(data)
 			if n < 0 {
-				return ByteRange{}, protowire.ParseError(n)
+				return iox.Range{}, protowire.ParseError(n)
 			}
 			data = data[n:]
 
 			switch num {
 			case 2:
 				if !utf8.Valid(v) {
-					return ByteRange{}, errors.New("block id is not valid UTF-8")
+					return iox.Range{}, errors.New("block id is not valid UTF-8")
 				}
 				b.Id = string(v)
 			case 3:
 				if !utf8.Valid(v) {
-					return ByteRange{}, errors.New("block parent_id is not valid UTF-8")
+					return iox.Range{}, errors.New("block parent_id is not valid UTF-8")
 				}
 				b.ParentId = string(v)
 			case 4:
@@ -140,7 +109,7 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer ByteRange,
 					b.Timestamp = &timestamppb.Timestamp{}
 				}
 				if err := unmarshalTimestamp(v, b.Timestamp); err != nil {
-					return ByteRange{}, fmt.Errorf("timestamp: %w", err)
+					return iox.Range{}, fmt.Errorf("timestamp: %w", err)
 				}
 			case 8:
 				if !skipPayload {
@@ -154,22 +123,22 @@ func unmarshalBlock(data []byte, b *Block, skipPayload bool) (trailer ByteRange,
 					b.Payload = &anypb.Any{}
 				}
 				if err := unmarshalAny(v, b.Payload); err != nil {
-					return ByteRange{}, fmt.Errorf("payload: %w", err)
+					return iox.Range{}, fmt.Errorf("payload: %w", err)
 				}
 			case blockFieldTrailer:
 				if b.Trailer == nil {
 					b.Trailer = &BlockTrailer{}
 				}
 				if err := unmarshalTrailer(v, b.Trailer); err != nil {
-					return ByteRange{}, fmt.Errorf("trailer: %w", err)
+					return iox.Range{}, fmt.Errorf("trailer: %w", err)
 				}
-				trailer = ByteRange{Start: fieldStart, End: total - len(data)}
+				trailer = iox.Range{Start: fieldStart, End: total - len(data)}
 			}
 
 		default:
 			n := protowire.ConsumeFieldValue(num, typ, data)
 			if n < 0 {
-				return ByteRange{}, protowire.ParseError(n)
+				return iox.Range{}, protowire.ParseError(n)
 			}
 			data = data[n:]
 		}

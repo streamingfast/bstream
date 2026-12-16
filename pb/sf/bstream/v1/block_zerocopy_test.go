@@ -7,6 +7,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/streamingfast/bstream/iox"
 	pbbstream "github.com/streamingfast/bstream/pb/sf/bstream/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -166,7 +167,7 @@ func TestBlock_UnmarshalZeroCopy_TrailerPositionAndUnknownFields(t *testing.T) {
 			require.NoError(t, err)
 			requireSameAsProto(t, data, got)
 
-			assert.Equal(t, pbbstream.ByteRange{Start: start, End: start + len(trailerPiece)}, trailer)
+			assert.Equal(t, iox.Range{Start: start, End: start + len(trailerPiece)}, trailer)
 			assert.Equal(t, trailerPiece, trailer.Bytes(data))
 
 			// removing the trailer gives a valid block without trailer
@@ -204,7 +205,7 @@ func TestBlock_UnmarshalZeroCopy_RepeatedTrailerMergeLikeProto(t *testing.T) {
 	trailer, err := got.UnmarshalZeroCopy(data)
 	require.NoError(t, err)
 	requireSameAsProto(t, data, got)
-	assert.Equal(t, pbbstream.ByteRange{Start: len(a), End: len(data)}, trailer, "range is the last occurrence")
+	assert.Equal(t, iox.Range{Start: len(a), End: len(data)}, trailer, "range is the last occurrence")
 }
 
 func TestBlock_UnmarshalZeroCopy_PayloadAliasesInput(t *testing.T) {
