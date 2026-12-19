@@ -34,15 +34,15 @@ var (
 	metricSubscribersQueueTotal = Metrics.NewGaugeVec("subscribers_queued_blocks_total", []string{"hub"}, "Blocks waiting in the queues of all subscriptions")
 
 	// events
-	metricSourceRequests      = Metrics.NewCounterVec("source_requests_total", []string{"hub", "kind", "result"}, "Sources asked of the hub; kind is block_num, block_num_with_forks, cursor or through_cursor, result is hub (served from memory) or none")
-	metricSubscriptionsClosed = Metrics.NewCounterVec("subscriptions_closed_total", []string{"hub", "reason"}, "Subscriptions the hub closed itself; reason is channel_full, behind or other")
-	metricUnlinkableBlocks    = Metrics.NewCounterVec("unlinkable_blocks_total", []string{"hub"}, "Live blocks that could not be linked to the hub's chain even after looking in the one-block store")
-	metricLinkLookups         = Metrics.NewCounterVec("link_lookups_total", []string{"hub"}, "Times a live block did not link and the one-block store was walked to fill the gap")
-	metricLinkLookupBlocks    = Metrics.NewCounterVec("link_lookup_blocks_total", []string{"hub"}, "One-block files downloaded to link live blocks")
-	metricBootstraps          = Metrics.NewCounterVec("bootstraps_total", []string{"hub", "result"}, "Bootstraps from the one-block store; result is success or failure")
-	metricBootstrapDuration   = Metrics.NewHistogramVec("bootstrap_duration_seconds", []string{"hub"}, "Time a bootstrap from the one-block store takes, retries included")
-	metricReconnects          = Metrics.NewCounterVec("live_source_reconnects_total", []string{"hub"}, "Times the hub reconnected its live source")
-
+	metricSourceRequests         = Metrics.NewCounterVec("source_requests_total", []string{"hub", "kind", "result"}, "Sources asked of the hub; kind is block_num, block_num_with_forks, cursor or through_cursor, result is hub (served from memory) or none")
+	metricSubscriptionsClosed    = Metrics.NewCounterVec("subscriptions_closed_total", []string{"hub", "reason"}, "Subscriptions the hub closed itself; reason is channel_full, behind or other")
+	metricUnlinkableBlocks       = Metrics.NewCounterVec("unlinkable_blocks_total", []string{"hub"}, "Live blocks that could not be linked to the hub's chain even after looking in the one-block store")
+	metricLinkLookups            = Metrics.NewCounterVec("link_lookups_total", []string{"hub"}, "Times a live block did not link and the one-block store was walked to fill the gap")
+	metricLinkLookupBlocks       = Metrics.NewCounterVec("link_lookup_blocks_total", []string{"hub"}, "One-block files downloaded to link live blocks")
+	metricLinkLookupMergedBlocks = Metrics.NewCounterVec("link_lookup_merged_blocks_total", []string{"hub"}, "Blocks read from merged-blocks files to link live blocks, their one-block files already merged")
+	metricBootstraps             = Metrics.NewCounterVec("bootstraps_total", []string{"hub", "result"}, "Bootstraps from the one-block store; result is success or failure")
+	metricBootstrapDuration      = Metrics.NewHistogramVec("bootstrap_duration_seconds", []string{"hub"}, "Time a bootstrap from the one-block store takes, retries included")
+	metricReconnects             = Metrics.NewCounterVec("live_source_reconnects_total", []string{"hub"}, "Times the hub reconnected its live source")
 )
 
 // metricsRefreshInterval is how often the state gauges are refreshed.

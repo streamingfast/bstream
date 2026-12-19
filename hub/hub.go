@@ -64,6 +64,11 @@ type ForkableHub struct {
 	mergedBlocks          *mergedBlocksTracker // nil unless WithMergedBlocksStore is used
 	mergedBlocksLagMetric forkable.Uint64Metric
 
+	// linkMergedStore is where linkLiveUsingOneBlocks reads the blocks whose one-block
+	// files the merger already deleted. nil unless WithLinkFromMergedBlocks is used.
+	linkMergedStore      dstore.Store
+	linkMergedBundleSize uint64
+
 	name string // `hub` label of the metrics, see WithName
 
 	lastProgressLog time.Time
@@ -690,6 +695,31 @@ func (h *ForkableHub) linkLiveUsingOneBlocks(ctx context.Context, blk *pbbstream
 	h.logger.Info("linking live block using one blocks", zap.Uint64("processed_block", blk.Number), zap.Uint64("last_know_lib", lastKnownLib))
 	metricLinkLookups.Inc(h.hubMetricsName())
 
+	mergedStore, mergedBundleSize := h.linkMergedBlocksStore()
+
+	// A hub that fell far behind its live source (every reader stopped for hours, then
+	// one came back) races the merger: by the time the walk below is decoded, the merger
+	// can have bundled and deleted part of what it listed. Without a merged-blocks store
+	// that is an error and the source reconnects; with one, the deleted part is read from
+	// the merged-blocks files and the one-block store is walked again for the rest.
+	for attempt := 1; ; attempt++ {
+		err := h.linkLiveUsingOneBlocksOnce(ctx, blk, lastKnownLib, mergedStore, mergedBundleSize)
+		if err == nil {
+			return nil
+		}
+		if mergedStore == nil || !errors.Is(err, dstore.ErrNotFound) || attempt >= linkMaxAttempts {
+			return err
+		}
+		h.logger.Info("one-block file merged away while linking live block, walking the one-block store again",
+			zap.Uint64("processed_block", blk.Number), zap.Int("attempt", attempt), zap.Error(err))
+	}
+}
+
+// linkMaxAttempts bounds how many times linkLiveUsingOneBlocks walks the one-block store
+// again after a file it listed was merged away before it could be read.
+const linkMaxAttempts = 5
+
+func (h *ForkableHub) linkLiveUsingOneBlocksOnce(ctx context.Context, blk *pbbstream.Block, lastKnownLib uint64, mergedStore dstore.Store, mergedBundleSize uint64) error {
 	// Only blocks up to the live block can link it. Files above it (a reader that got
 	// ahead before a restart, blocks stranded above a gap) are left for later, otherwise
 	// they would all be decoded and kept in the forkable for this one lookup.
@@ -698,14 +728,34 @@ func (h *ForkableHub) linkLiveUsingOneBlocks(ctx context.Context, blk *pbbstream
 		return fmt.Errorf("walking through one blocks files: %w", err)
 	}
 
-	if len(sortedOneBlocksFiles) == 0 {
-		h.logger.Warn("no one blocks found while trying to link live block", zap.Uint64("processed_block", blk.Number))
-		return nil
-	}
-
 	filenames, err := h.unknownOneBlockFiles(sortedOneBlocksFiles, 0)
 	if err != nil {
 		return err
+	}
+
+	if mergedStore != nil && h.forkable.ForkDBHasLib() {
+		// The blocks between the forkable's head and the lowest one-block file left are
+		// gone from the one-block store only if the merger bundled them, so they are in
+		// the merged-blocks files.
+		from := h.forkable.HeadNum() + 1
+		to := blk.Number
+		if len(filenames) > 0 {
+			lowest, _, _, _, _, err := bstream.ParseFilename(filenames[0])
+			if err != nil {
+				return fmt.Errorf("parsing filename: %w", err)
+			}
+			to = min(to, lowest)
+		}
+		if from < to {
+			if err := h.linkFromMergedBlocks(ctx, mergedStore, mergedBundleSize, from, to); err != nil {
+				return err
+			}
+		}
+	}
+
+	if len(sortedOneBlocksFiles) == 0 {
+		h.logger.Warn("no one blocks found while trying to link live block", zap.Uint64("processed_block", blk.Number))
+		return nil
 	}
 
 	return decodeOneBlocksInOrder(ctx, h.oneBlocksStore, filenames, h.oneBlockDownloadConcurrency, func(blockFromFile *pbbstream.Block) error {
